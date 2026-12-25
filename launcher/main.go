@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 //go:embed online.lua
 var luaMod string
@@ -76,8 +76,11 @@ type app struct {
 	chatAt   time.Time
 	mods     []mod
 	modIndex string
-	solo     bool   // the custom copy holds only our own characters, offline
-	pending  string // online command to run once the official copy is back
+	solo     bool            // the custom copy holds only our own characters, offline
+	reload   bool            // look at the added characters again before reopening
+	broken   map[string]bool // added things that crashed the game
+	soloHas  string          // what had been added when the game was last opened
+	pending  string          // online command to run once the official copy is back
 	acct     *account
 	smu      sync.Mutex // friends.json
 }
@@ -148,8 +151,8 @@ func (a *app) set(mode string, kv map[string]string, lines ...string) {
 	for k, v := range kv {
 		a.st[k] = v
 	}
-	if a.dir == a.dirOf("custom") && !a.solo {
-		a.st["resume"] = "1" // the game opens straight into the room
+	if mode != "idle" {
+		a.st["resume"] = "1" // a game that is still opening goes straight into the room
 	}
 	a.lines = lines
 	a.flush()
@@ -293,6 +296,11 @@ func (a *app) loadOfficial() error {
 	if err != nil {
 		return err
 	}
+	for k := range m {
+		if isAdded(k) {
+			delete(m, k)
+		}
+	}
 	a.official, a.offPath = m, p
 	if a.engine, err = hashFile(filepath.Join(a.base, a.exe)); err != nil {
 		return err
@@ -325,8 +333,16 @@ func (a *app) loadOfficial() error {
 // --- running it -------------------------------------------------------------
 
 func (a *app) run() error {
-	which := "official"
+	which := a.offlineCopy()
+	a.solo = which == "custom"
+	open := false // go straight back to the offline menu
 	for {
+		if a.reload {
+			a.reload, a.lines = false, nil
+			open = true
+			which = a.offlineCopy()
+			a.solo = which == "custom"
+		}
 		dir := a.dirOf(which)
 		od := filepath.Join(dir, "save", "online")
 		os.MkdirAll(od, 0o755)
@@ -339,7 +355,7 @@ func (a *app) run() error {
 		}
 		a.mu.Lock()
 		a.dir, a.next = dir, ""
-		if a.st == nil || which == "official" {
+		if which == "official" {
 			why := a.lines
 			a.st, a.lines = map[string]string{"mode": "idle", "id": "0"}, nil
 			if len(why) > 0 { // came back from custom characters: say why
@@ -350,17 +366,26 @@ func (a *app) run() error {
 			}
 			a.solo = false
 		} else if a.solo {
+			why := a.lines
 			a.st, a.lines = map[string]string{"mode": "idle", "id": "0"}, nil
+			if len(why) > 0 {
+				a.st, a.lines = map[string]string{"mode": "over", "id": "0", "resume": "1"}, why
+			}
 		} else {
 			a.st["resume"] = "1"
 			if a.st["mode"] == "restart" {
 				a.st["mode"] = "lobby"
 			}
 		}
+		if open && a.st["mode"] == "idle" {
+			a.st["open"] = "1"
+		}
+		open = false
 		a.flush()
 		a.mu.Unlock()
 		c := exec.Command(filepath.Join(dir, filepath.FromSlash(a.exe)))
 		c.Dir = dir
+		started := time.Now().Add(-2 * time.Second)
 		if err := c.Start(); err != nil {
 			return fmt.Errorf("the game didn't start: %w", err)
 		}
@@ -380,6 +405,19 @@ func (a *app) run() error {
 		a.mu.Lock()
 		n := a.next
 		a.mu.Unlock()
+		if n == "" && err != nil && which == "custom" && a.solo {
+			// a broken download must not stop the whole game from opening
+			which = "official"
+			if bad := a.blame(dir, started); bad != "" {
+				a.lines = []string{bad + " is broken, so it was left out.", "", "Take it out of the chars folder or download it again."}
+				if a.buildSolo() == nil {
+					which = "custom"
+				}
+			} else {
+				a.lines = []string{"One of the characters you added crashed the game.", "", "Take the newest one out of the chars folder,", "then choose PLAY OFFLINE again."}
+			}
+			continue
+		}
 		if n == "" {
 			a.endRoom()
 			time.Sleep(300 * time.Millisecond)
@@ -428,7 +466,7 @@ func main() {
 	if *stunList != "none" {
 		a.stuns = strings.Split(*stunList, ",")
 	}
-	for _, d := range []string{a.cache, filepath.Join(dir, "my_characters"), filepath.Join(dir, "my_stages")} {
+	for _, d := range []string{a.cache, filepath.Join(dir, "chars"), filepath.Join(dir, "stages")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			message(title, "I can't write in this folder:\n"+err.Error())
 			os.Exit(1)

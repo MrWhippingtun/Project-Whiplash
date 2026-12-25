@@ -31,7 +31,7 @@ main.t_itemname.omods = function(t, i)
 			local f = rows[n]
 			table.insert(out, (n == cur and '>  ' or '    ') .. f[2] .. '  by ' .. f[3] .. '   (' .. f[4] .. ', ' .. f[5] .. ')   ' .. (f[6] == 'have' and '[ADDED]' or ''))
 		end
-		table.insert(out, (cur == extra and '>  ' or '    ') .. 'Open my characters folder')
+		table.insert(out, (cur == extra and '>  ' or '    ') .. 'Open the characters folder (drop new ones in here)')
 		table.insert(out, '')
 		table.insert(out, s.note ~= nil and s.note ~= '' and s.note or 'ENTER = add or remove      ESC = back')
 		online.draw(out)
@@ -68,8 +68,18 @@ main.t_itemname.omods = function(t, i)
 	return nil
 end
 
-main.t_itemname.oplaymods = function(t, i)
-	main.f_waitForPreloads(true)
-	online.session('playmods')
-	return nil
-end
+-- PLAY OFFLINE first makes sure newly dropped-in characters are loaded.
+hook.add('main.menu.loop', 'added', function()
+	local sub = main.menu.submenu.menuoffline
+	if sub == nil or sub.loop == nil or sub.wrapped then return end
+	local open = sub.loop
+	sub.wrapped = true
+	sub.loop = function(...)
+		online.session('offline')
+		return open(...)
+	end
+	if online.state().open == '1' then -- the game just reopened to load them
+		main.f_waitForPreloads(true)
+		open()
+	end
+end)

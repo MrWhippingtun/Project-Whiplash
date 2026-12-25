@@ -24,7 +24,7 @@ var ownerKey = strings.TrimSpace(ownerFile)
 const tamperText = "Your game files were changed or are out of date. Please reinstall the game."
 
 // signedData covers the version, the game folders and the engine's scripts.
-// my_characters and my_stages are not part of either.
+// Characters and stages the player added are not part of either.
 func (a *app) signedData() []byte {
 	keys := make([]string, 0, len(a.official))
 	for k := range a.official {

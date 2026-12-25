@@ -594,7 +594,6 @@ menu.itemname.menuoffline = PLAY OFFLINE
 menu.itemname.menuoffline.arcade = ARCADE
 menu.itemname.menuoffline.freebattle = VS COMPUTER
 menu.itemname.menuoffline.versus = 1P VS 2P
-menu.itemname.menuoffline.oplaymods = PLAY WITH MODS
 menu.itemname.menuoffline.teamversus = TEAM VERSUS
 menu.itemname.menuoffline.training = TRAINING
 menu.itemname.menuoffline.survival = SURVIVAL

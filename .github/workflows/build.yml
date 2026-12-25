@@ -46,7 +46,6 @@ jobs:
           root="$(dirname "$(find x -name Ikemen_GO.exe | head -1)")"
           mkdir -p out && mv "$root" out/WHIPLASH
           cp WHIPLASH.exe LICENSE-ikemen-go.txt LICENSE-stock-art.txt out/WHIPLASH/
-          mkdir -p out/WHIPLASH/my_characters out/WHIPLASH/my_stages
           (cd out && zip -qr ../WHIPLASH-PC.zip WHIPLASH)
           ls -la WHIPLASH-PC.zip WHIPLASH.exe
       - name: Publish

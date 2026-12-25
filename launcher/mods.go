@@ -249,26 +249,22 @@ func (a *app) modCommand(w []string) bool {
 				if err != nil {
 					a.showMods(m.Name + ": " + modText(err.Error()))
 				} else {
-					a.showMods(m.Name + " added! Use it in Custom Characters or Play With Mods.")
+					a.showMods(m.Name + " added! It is in PLAY OFFLINE now.")
 				}
 			}()
 		}
 	case w[0] == "mods" && w[1] == "folder":
-		openFolder(filepath.Join(a.base, "my_characters"))
-	case w[0] == "playmods":
-		if a.solo {
+		openFolder(filepath.Join(a.base, "chars"))
+	case w[0] == "offline": // sent when PLAY OFFLINE is chosen
+		a.mu.Lock()
+		same := a.addedNow() == a.soloHas && a.solo == (a.soloHas != "") || a.next != ""
+		a.mu.Unlock()
+		if same {
 			a.set("idle", nil)
 			break
 		}
-		a.set("lobby", nil, "PLAY WITH MODS", "", "Loading your characters...")
-		go func() {
-			if err := a.buildSolo(); err != nil {
-				a.set("over", nil, "Couldn't load your characters.", modText(err.Error()))
-				return
-			}
-			a.solo = true
-			a.swap("custom")
-		}()
+		a.reload = true
+		a.swap("official", "PLAY OFFLINE", "", "Loading your characters...")
 	default:
 		return false
 	}
@@ -292,8 +288,4 @@ func (a *app) buildSolo() error {
 	sel, chars, _ := buildSelect(v.read(a.selPath), "", v)
 	gridCells = chars + 1
 	return a.build(a.dirOf("custom"), m, src, a.extras([]byte(sel), true))
-}
-
-func (a *app) scanMine() (manifest, map[string]string, error) {
-	return scan(map[string]string{"chars": filepath.Join(a.base, "my_characters"), "stages": filepath.Join(a.base, "my_stages")}, filepath.Join(a.home, "my_files.json"))
 }

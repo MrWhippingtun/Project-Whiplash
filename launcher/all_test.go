@@ -137,7 +137,7 @@ func TestOriginalsSafe(t *testing.T) {
 	w("data/select.def", "[Characters]\na")
 	w("data/ikemen1/system.def", "[Files]\nmodule = x.lua\n[Title Info]\nmenu.itemname.menuarcade = A\nmenu.itemname.exit = E\nfoo = 1\n[Option Info]\nbar = 2")
 	w("save/config.ini", "[Keys_P1]\na = k\n[Options]\nLife = 50")
-	w("chars/a/a.def", "[Files]\ncmd=a\nsprite=b")
+	w("chars/kfm/kfm.def", "[Files]\ncmd=a\nsprite=b")
 	w("game", "exe")
 	for i := 0; i < 2; i++ {
 		a := &app{base: d, home: d + "/online_play", exe: "game"}
@@ -146,7 +146,7 @@ func TestOriginalsSafe(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for p, s := range map[string]string{"data/select.def": "[Characters]\na", "save/config.ini": "[Keys_P1]\na = k\n[Options]\nLife = 50", "online_play/official/chars/a/a.def": "[Files]\ncmd=a\nsprite=b"} {
+	for p, s := range map[string]string{"data/select.def": "[Characters]\na", "save/config.ini": "[Keys_P1]\na = k\n[Options]\nLife = 50", "online_play/official/chars/kfm/kfm.def": "[Files]\ncmd=a\nsprite=b"} {
 		if b, _ := os.ReadFile(filepath.Join(d, p)); string(b) != s {
 			t.Error(p, string(b))
 		}
@@ -370,5 +370,39 @@ func TestUpdate(t *testing.T) {
 	}
 	if again, err, _ := try("99.0", h.URL+"/W.exe", good); err != nil || again {
 		t.Fatal("updated twice", err)
+	}
+}
+
+func TestAdded(t *testing.T) {
+	for p, want := range map[string]bool{"chars/kfm/kfm.def": false, "chars/KFM720/x": false, "stages/stage0.def": false, "chars/goku/goku.def": true, "chars/new.zip": true, "stages/my.def": true, "data/x": false} {
+		if isAdded(p) != want {
+			t.Error(p)
+		}
+	}
+	dir := t.TempDir()
+	a := &app{base: dir, home: dir}
+	put := func(p string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o755)
+		os.WriteFile(filepath.Join(dir, p), []byte(p), 0o644)
+	}
+	put("chars/kfm/kfm.def")
+	if a.addedNow() != "" {
+		t.Fatal("starters counted as added")
+	}
+	put("chars/goku/goku.def")
+	put("my_characters/mod_ryu/ryu.def")
+	m, paths, err := a.scanMine()
+	if err != nil || len(m) != 2 || paths[m["chars/goku/goku.def"].H] == "" || m["chars/mod_ryu/ryu.def"].H == "" || a.addedNow() == "" {
+		t.Fatal(m, err)
+	}
+	a.broken = map[string]bool{}
+	put("chars/Bad One/b.def")
+	os.MkdirAll(dir+"/save/logs", 0o755)
+	os.WriteFile(dir+"/save/logs/x.log", []byte("chars/kfm/kfm.def ok\nfailed to preload chars/Bad One/b.def: chars/Bad One/b.sff"), 0o644)
+	if n := a.blame(dir, time.Now().Add(-time.Minute)); n != "Bad One" {
+		t.Fatal("blamed", n)
+	}
+	if m, _, _ := a.scanMine(); len(m) != 2 {
+		t.Fatal("broken one still in", m)
 	}
 }

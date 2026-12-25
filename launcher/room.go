@@ -207,7 +207,7 @@ func (r *room) greet(p *peer, mode string) (msg, error) {
 	case m.V != version || m.Engine != r.a.engine+r.a.scripts:
 		return m, errors.New("You two have different versions of the game.\nBoth need the same one.")
 	case m.Fp != r.a.fp:
-		return m, errors.New("Your chars, stages or data folders are different.\nBoth need the exact same game folder.\n(Extra characters go in my_characters instead.)")
+		return m, errors.New("One of you changed the starter game files.\nBoth need the same ones: download the game again,\nthen drop your extra characters into chars.")
 	}
 	name, err := r.authenticate(p, me, hi, m)
 	m.Name = name
@@ -873,7 +873,7 @@ func (a *app) waitSwap(ctx context.Context) {
 
 const downloadLimit = 1 << 30
 
-// prepareCustom trades my_characters and my_stages and builds the shared copy.
+// prepareCustom trades the added characters and stages and builds the shared copy.
 func (a *app) prepareCustom(p *peer, host bool) error {
 	mine, paths, err := a.scanMine()
 	if err != nil {
@@ -916,7 +916,7 @@ func (a *app) prepareCustom(p *peer, host bool) error {
 		total += w.bytes
 	}
 	if total > downloadLimit {
-		return fmt.Errorf("Your friend has %s of custom characters.\nThe limit is 1 GB. Take some out of my_characters.", size(total))
+		return fmt.Errorf("Your friend has %s of custom characters.\nThe limit is 1 GB. Take some out of the chars folder.", size(total))
 	}
 	if err := a.transfer(p, plan, have, paths); err != nil {
 		return err

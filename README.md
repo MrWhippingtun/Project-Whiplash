@@ -21,7 +21,13 @@ Make an account first (ACCOUNT in the menu). There is no password recovery.
 
 - **Ranked**, **King of the Hill** and **Friend Match** use the built-in roster. In Friend Match you can also use a custom character if you both have it.
 - **2v2 Tag Team:** two players, each with a team of two.
-- **Custom Characters:** your friend downloads the characters in your `my_characters` folder when they join.
+- **Custom Characters:** your friend downloads the characters you added when they join.
+
+## Adding characters
+
+Drop the character's folder (or its .zip) into `chars`. That's it: choose **PLAY OFFLINE** and it's there. Stages go in `stages`.
+
+Online, everyone uses the starter fighters, so added ones never stop you from playing someone. In Friend Match you can use an added character if you both have it, and Custom Characters shares yours with your friend.
 
 ## Adding a mod to the in-game mod page (project owner)
 

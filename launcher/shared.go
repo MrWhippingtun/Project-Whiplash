@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"path"
 	"sort"
 	"strings"
 )
@@ -53,7 +52,7 @@ func (a *app) sharedPlan(host, guest manifest) (plan manifest, both int, locked 
 	name := map[string]bool{}
 	lock := func(u string) {
 		if strings.HasPrefix(u, "chars/") {
-			name[modText(strings.TrimSuffix(path.Base(u), ".zip"))] = true
+			name[modText(strings.TrimSuffix(strings.Split(u, "/")[1], ".zip"))] = true
 		}
 	}
 	for u, d := range hd {
