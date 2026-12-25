@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSafePath(t *testing.T) {
@@ -193,5 +194,65 @@ func TestKeys(t *testing.T) {
 	mine := []kv{{"Keys_P1", "up", "t"}, {"Keys_P1", "a", "z"}}
 	if len(defaultKeys(mine)) != 2 {
 		t.Error("changed the player's own keys")
+	}
+}
+
+// Game packets must cross a relayed match once each, small (media) or big (data channel).
+func TestMediaRelay(t *testing.T) {
+	pair := func() (*peer, *peer) {
+		a, ua, err := newPeer(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, ub, err := newPeer(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { a.kill(); b.kill() })
+		o, _ := a.pc.CreateOffer(nil)
+		s, _ := a.localSDP(o)
+		if err := b.remote(s); err != nil {
+			t.Fatal(err)
+		}
+		w, _ := b.pc.CreateAnswer(nil)
+		s, _ = b.localSDP(w)
+		if err := a.remote(s); err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range []error{waitUp(t.Context(), a, ua), waitUp(t.Context(), b, ub)} {
+			if x != nil {
+				t.Skip("no local network:", x)
+			}
+		}
+		return a, b
+	}
+	g1, h1 := pair()
+	g2, h2 := pair()
+	stop := relay(h1, h2)
+	defer stop()
+	got := make(chan int, 64)
+	f := func(d []byte) { got <- len(d) }
+	g2.onUDP.Store(&f)
+	for i := 0; !(g1.media.heard.Load() && g2.media.heard.Load() && h1.media.heard.Load() && h2.media.heard.Load()); i++ {
+		if i > 300 {
+			t.Fatal("media path never came up")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for _, n := range []int{60, 3000} {
+		g1.send(make([]byte, n+1))
+		select {
+		case l := <-got:
+			if l != n {
+				t.Fatalf("got %d bytes, want %d", l, n)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("packet lost", n)
+		}
+		select {
+		case <-got:
+			t.Fatal("delivered twice", n)
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 }

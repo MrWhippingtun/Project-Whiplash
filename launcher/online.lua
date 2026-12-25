@@ -72,6 +72,9 @@ local function playMatch(s)
 	local host = s.role == 'host'
 	local t0 = os.time()
 	online.winner, online.played, online.single = -1, false, s.single == '1'
+	-- The engine gives the guest the host's value when the match syncs.
+	local delay = tonumber(s.delay)
+	if delay and delay >= 1 then modifyGameOption('Netplay.Rollback.FrameDelay', delay) end
 	enterNetPlay(host and '' or '127.0.0.1')
 	local tick = 0
 	while not connected() do

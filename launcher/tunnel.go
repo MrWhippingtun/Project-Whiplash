@@ -84,7 +84,7 @@ func startTunnel(p *peer, host bool) (*tunnel, error) {
 				continue
 			}
 			buf[0] = 0
-			p.udp.Send(buf[:n+1])
+			p.send(buf[:n+1])
 		}
 	}()
 	h := t.handle

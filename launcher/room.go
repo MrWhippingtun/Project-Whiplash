@@ -32,6 +32,7 @@ type msg struct {
 	Vs      string `json:",omitempty"`
 	VsR     int    `json:",omitempty"`
 	R       string `json:",omitempty"`
+	Delay   int    `json:",omitempty"` // rollback input delay for this match
 	Lines   []string
 	private *member
 }
@@ -373,9 +374,16 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 		if t != nil {
 			stop = t.stop
 		}
+		var links []*peer
+		for _, m := range []*member{a, b} {
+			if m.p != nil {
+				links = append(links, m.p)
+			}
+		}
+		delay := frameDelay(links...)
 		for i, m := range []*member{a, b} {
 			o := []*member{b, a}[i]
-			pm := msg{T: "play", N: n, Mode: r.mode, Role: []string{"host", "guest"}[i], Vs: o.name, VsR: o.rating}
+			pm := msg{T: "play", N: n, Mode: r.mode, Role: []string{"host", "guest"}[i], Vs: o.name, VsR: o.rating, Delay: delay}
 			if m.p == nil {
 				r.localPlay(pm)
 			} else {
@@ -521,7 +529,7 @@ func (r *room) localPlay(m msg) {
 	if m.Role == "host" {
 		role = "host"
 	}
-	r.a.set("play", map[string]string{"role": role, "n": fmt.Sprint(m.N), "vs": cleanName(m.Vs), "single": single})
+	r.a.set("play", map[string]string{"role": role, "n": fmt.Sprint(m.N), "vs": cleanName(m.Vs), "single": single, "delay": fmt.Sprint(max(0, min(6, m.Delay)))})
 }
 
 func (r *room) join(code string) error {
@@ -731,7 +739,7 @@ func (r *room) ranked() error {
 	if host {
 		role = "host"
 	}
-	r.localPlay(msg{T: "play", N: 1, Mode: "ranked", Role: role, Vs: fmt.Sprintf("%s %d", h.Name, h.Rating)})
+	r.localPlay(msg{T: "play", N: 1, Mode: "ranked", Delay: frameDelay(p), Role: role, Vs: fmt.Sprintf("%s %d", h.Name, h.Rating)})
 	mine, theirs := "", ""
 	var limit <-chan time.Time
 	for mine == "" || theirs == "" {
