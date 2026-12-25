@@ -582,6 +582,7 @@ menu.itemname.menuonline.ofriend = FRIEND MATCH
 menu.itemname.menuonline.otag = 2V2 TAG TEAM
 menu.itemname.menuonline.ocustom = CUSTOM CHARACTERS
 menu.itemname.menuonline.ojoin = JOIN WITH CODE
+menu.itemname.menuonline.ofriends = FRIENDS
 menu.itemname.menuonline.back = BACK
 menu.itemname.menuoffline = PLAY OFFLINE
 menu.itemname.menuoffline.arcade = ARCADE
@@ -596,7 +597,7 @@ menu.itemname.menuoffline.oplaymods = PLAY WITH MODS
 menu.itemname.menuoffline.back = BACK
 menu.itemname.omods = MODS
 menu.itemname.replay = REPLAYS
-menu.itemname.oname = MY NAME
+menu.itemname.oname = ACCOUNT
 menu.itemname.options = SETTINGS
 menu.itemname.exit = QUIT
 `

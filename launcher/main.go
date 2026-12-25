@@ -71,6 +71,8 @@ type app struct {
 	modIndex string
 	solo     bool   // the custom copy holds only our own characters, offline
 	pending  string // online command to run once the official copy is back
+	acct     *account
+	smu      sync.Mutex // friends.json
 }
 
 type profile struct {
@@ -261,6 +263,7 @@ func (a *app) extras(sel []byte, resume bool) map[string]out {
 		"font/game-menu-LICENSE.txt":    {data: fontLicense},
 		"external/icons/game.png":       {data: icon},
 		"external/mods/online_mods.lua": {data: []byte(modsLua)},
+		"external/mods/social.lua":      {data: []byte(socialMod)},
 		"external/mods/online.lua":      {data: []byte(luaMod)},
 		"save/config.ini":               {data: []byte(a.settings())},
 	}
@@ -297,7 +300,7 @@ func (a *app) loadOfficial() error {
 	h := sha256.New()
 	fmt.Fprintln(h, version, a.engine, a.scripts, a.motif)
 	h.Write(balance)
-	io.WriteString(h, luaMod)
+	io.WriteString(h, luaMod+socialMod)
 	for _, k := range keys {
 		fmt.Fprintln(h, k, m[k].H)
 	}
@@ -414,6 +417,7 @@ func main() {
 		}
 	}
 	a.loadProfile()
+	a.loadAccount()
 	err := a.loadOfficial()
 	if err == nil {
 		err = a.run()

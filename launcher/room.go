@@ -32,6 +32,10 @@ type msg struct {
 	VsR     int    `json:",omitempty"`
 	R       string `json:",omitempty"`
 	Lines   []string
+	Pub     string `json:",omitempty"` // account key
+	X       string `json:",omitempty"` // key for the friend topic
+	Nonce   string `json:",omitempty"`
+	Sig     string `json:",omitempty"`
 	private *member
 }
 
@@ -51,6 +55,7 @@ type room struct {
 	cancel context.CancelFunc
 	in     chan msg
 	once   sync.Once
+	onCode func(string) // told the room code once it is open
 }
 
 func (a *app) endRoom() {
@@ -73,32 +78,21 @@ func (a *app) serve(cmds <-chan string) {
 		a.mu.Lock()
 		r := a.room
 		a.mu.Unlock()
-		if a.modCommand(w) {
+		if a.modCommand(w) || a.social(c) {
 			continue
 		}
 		switch w[0] {
-		case "name":
-			a.mu.Lock()
-			a.me.Name = cleanName(strings.TrimPrefix(c, "name "))
-			a.saveProfile()
-			a.mu.Unlock()
 		case "ranked", "koth", "friend", "custom", "tag", "join":
 			if a.solo { // leave the offline mod copy first, then carry on
 				a.pending = c
 				a.swap("official")
 				continue
 			}
-			a.endRoom()
-			ctx, cancel := context.WithCancel(context.Background())
-			r = &room{a: a, mode: w[0], ctx: ctx, cancel: cancel, in: make(chan msg, 64)}
-			a.mu.Lock()
-			a.room = r
-			a.mu.Unlock()
 			code := ""
 			if w[0] == "join" {
 				code = strings.TrimSpace(strings.TrimPrefix(c, "join"))
 			}
-			go r.start(code)
+			a.startRoom(w[0], code, nil)
 		case "leave":
 			a.endRoom()
 			if a.dir == a.dirOf("custom") {
@@ -119,6 +113,17 @@ func (a *app) serve(cmds <-chan string) {
 			}
 		}
 	}
+}
+
+// startRoom leaves any room and opens or joins another.
+func (a *app) startRoom(mode, code string, onCode func(string)) {
+	a.endRoom()
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &room{a: a, mode: mode, ctx: ctx, cancel: cancel, in: make(chan msg, 64), onCode: onCode}
+	a.mu.Lock()
+	a.room = r
+	a.mu.Unlock()
+	go r.start(code)
 }
 
 func (r *room) start(code string) {
@@ -166,7 +171,13 @@ func (a *app) hello(mode string) msg {
 // greet swaps hellos and checks both have the same game.
 func (r *room) greet(p *peer, mode string) (msg, error) {
 	var m msg
-	if err := sendMsg(p, r.a.hello(mode)); err != nil {
+	me := r.a.account()
+	if me == nil {
+		return m, errors.New("Sign in first to play online.")
+	}
+	hi := r.a.hello(mode)
+	hi.Pub, hi.X, hi.Nonce = me.pub(), hex.EncodeToString(me.xkey().PublicKey().Bytes()), nonce()
+	if err := sendMsg(p, hi); err != nil {
 		return m, err
 	}
 	t := time.AfterFunc(15*time.Second, p.kill)
@@ -178,7 +189,6 @@ func (r *room) greet(p *peer, mode string) (msg, error) {
 	if err := json.Unmarshal(f.data, &m); err != nil {
 		return m, err
 	}
-	m.Name = cleanName(m.Name)
 	m.Rating = max(100, min(3000, m.Rating))
 	switch {
 	case m.T == "deny":
@@ -188,7 +198,9 @@ func (r *room) greet(p *peer, mode string) (msg, error) {
 	case m.Fp != r.a.fp:
 		return m, errors.New("Your chars, stages or data folders are different.\nBoth need the exact same game folder.\n(Extra characters go in my_characters instead.)")
 	}
-	return m, nil
+	name, err := r.authenticate(p, me, hi, m)
+	m.Name = name
+	return m, err
 }
 
 func cleanText(s string) string {
@@ -242,6 +254,9 @@ func (r *room) host() error {
 		return errors.New("Can't get online right now.\nCheck your internet and try again.")
 	}
 	copyText(code)
+	if r.onCode != nil {
+		go r.onCode(code)
+	}
 	limit := 2
 	if r.mode == "koth" {
 		limit = 8
@@ -528,7 +543,7 @@ func (r *room) localPlay(m msg) {
 	if m.Role == "host" {
 		role = "host"
 	}
-	r.a.set("play", map[string]string{"role": role, "n": fmt.Sprint(m.N), "vs": cleanName(m.Vs), "single": single, "kind": m.Mode})
+	r.a.set("play", map[string]string{"role": role, "n": fmt.Sprint(m.N), "vs": showVs(m.Vs), "single": single, "kind": m.Mode})
 }
 
 func (r *room) join(code string) error {
