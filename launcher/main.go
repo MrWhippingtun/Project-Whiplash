@@ -64,6 +64,8 @@ type app struct {
 	fp       string
 	me       profile
 	room     *room
+	acct     *account
+	smu      sync.Mutex // friends.json
 }
 
 type profile struct {
@@ -254,6 +256,7 @@ func (a *app) extras(sel []byte, resume bool) map[string]out {
 		"font/game-menu-LICENSE.txt": {data: fontLicense},
 		"external/icons/game.png":    {data: icon},
 		"external/mods/online.lua":   {data: []byte(luaMod)},
+		"external/mods/social.lua":   {data: []byte(socialMod)},
 		"save/config.ini":            {data: []byte(a.settings())},
 	}
 	if a.motif != "data/ikemen1/system.def" {
@@ -289,7 +292,7 @@ func (a *app) loadOfficial() error {
 	h := sha256.New()
 	fmt.Fprintln(h, version, a.engine, a.scripts, a.motif)
 	h.Write(balance)
-	io.WriteString(h, luaMod)
+	io.WriteString(h, luaMod+socialMod)
 	for _, k := range keys {
 		fmt.Fprintln(h, k, m[k].H)
 	}
@@ -392,6 +395,7 @@ func main() {
 		}
 	}
 	a.loadProfile()
+	a.loadAccount()
 	err := a.loadOfficial()
 	if err == nil {
 		err = a.run()

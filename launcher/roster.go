@@ -581,6 +581,7 @@ menu.itemname.menuonline.okoth = KING OF THE HILL
 menu.itemname.menuonline.ofriend = FRIEND MATCH
 menu.itemname.menuonline.ocustom = CUSTOM CHARACTERS
 menu.itemname.menuonline.ojoin = JOIN WITH CODE
+menu.itemname.menuonline.ofriends = FRIENDS
 menu.itemname.menuonline.back = BACK
 menu.itemname.menuoffline = PLAY OFFLINE
 menu.itemname.menuoffline.arcade = ARCADE
@@ -593,7 +594,7 @@ menu.itemname.menuoffline.timeattack = TIME ATTACK
 menu.itemname.menuoffline.watch = WATCH CPU MATCH
 menu.itemname.menuoffline.back = BACK
 menu.itemname.replay = REPLAYS
-menu.itemname.oname = MY NAME
+menu.itemname.oname = ACCOUNT
 menu.itemname.options = SETTINGS
 menu.itemname.exit = QUIT
 `
