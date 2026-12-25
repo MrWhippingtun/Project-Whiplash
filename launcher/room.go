@@ -33,6 +33,7 @@ type msg struct {
 	R       string `json:",omitempty"`
 	Delay   int    `json:",omitempty"` // rollback input delay for this match
 	Lines   []string
+	Text    string `json:",omitempty"` // chat
 	Pub     string `json:",omitempty"` // account key
 	X       string `json:",omitempty"` // key for the friend topic
 	Nonce   string `json:",omitempty"`
@@ -100,6 +101,14 @@ func (a *app) serve(cmds <-chan string) {
 				a.swap("official")
 			} else {
 				a.set("idle", nil)
+			}
+		case "chat":
+			if t := cleanChat(strings.TrimPrefix(c, "chat ")); r != nil && t != "" {
+				a.chatIn("You", t)
+				select {
+				case r.in <- msg{T: "chat", Text: t}:
+				default:
+				}
 			}
 		case "ready", "result":
 			if r != nil {
@@ -485,8 +494,17 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 			}
 		case m := <-r.in:
 			m.private = me
+			if m.T == "chat" {
+				tellAll(line, me, m.Text)
+				continue
+			}
 			r.take(m, &a, &b, &ra, &rb, n)
 		case m := <-all:
+			if m.T == "chat" {
+				r.a.chatIn(m.private.name, m.Text)
+				tellAll(line, m.private, m.Text)
+				continue
+			}
 			if m.T == "stop" {
 				q := m.private
 				var keep []*member
@@ -525,6 +543,15 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 		}
 		begin()
 		show()
+	}
+}
+
+// tellAll passes a chat line to everyone else in the room.
+func tellAll(line []*member, from *member, text string) {
+	for _, m := range line {
+		if m != from && m.p != nil {
+			sendMsg(m.p, msg{T: "chat", Name: from.name, Text: cleanChat(text)})
+		}
 	}
 }
 
@@ -634,6 +661,8 @@ func (r *room) join(code string) error {
 			switch m.T {
 			case "stop":
 				return errors.New("The room closed.")
+			case "chat":
+				r.a.chatIn(showVs(m.Name), m.Text)
 			case "lobby":
 				if len(m.Lines) > 20 {
 					m.Lines = m.Lines[:20]
@@ -795,13 +824,18 @@ func (r *room) ranked() error {
 			r.a.rate(false, h.Rating)
 			return nil
 		case m := <-r.in:
+			if m.T == "chat" {
+				sendMsg(p, m)
+			}
 			if m.T == "result" {
 				mine = m.R
 				sendMsg(p, m)
 				limit = time.After(15 * time.Second)
 			}
 		case m := <-all:
-			if m.T == "result" && theirs == "" {
+			if m.T == "chat" {
+				r.a.chatIn(h.Name, m.Text)
+			} else if m.T == "result" && theirs == "" {
 				theirs = m.R
 			} else if m.T == "stop" && theirs == "" {
 				theirs = "quit"

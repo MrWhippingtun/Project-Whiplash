@@ -26,6 +26,9 @@ const version = "0.1"
 //go:embed online.lua
 var luaMod string
 
+//go:embed chat.lua
+var chatLua string
+
 //go:embed mods.lua
 var modsLua string
 
@@ -68,6 +71,9 @@ type app struct {
 	me       profile
 	room     *room
 	locked   string // characters only one of the two players has
+	chat     []string
+	chatN    int
+	chatAt   time.Time
 	mods     []mod
 	modIndex string
 	solo     bool   // the custom copy holds only our own characters, offline
@@ -264,6 +270,7 @@ func (a *app) extras(sel []byte, resume bool) map[string]out {
 		"font/game-menu-LICENSE.txt":    {data: fontLicense},
 		"external/icons/game.png":       {data: icon},
 		"external/mods/online_mods.lua": {data: []byte(modsLua)},
+		"external/mods/online_chat.lua": {data: []byte(chatLua)},
 		"external/mods/social.lua":      {data: []byte(socialMod)},
 		"external/mods/ui.lua":          {data: []byte(uiMod)},
 		"external/mods/online.lua":      {data: []byte(luaMod)},
@@ -302,7 +309,7 @@ func (a *app) loadOfficial() error {
 	h := sha256.New()
 	fmt.Fprintln(h, version, a.engine, a.scripts, a.motif)
 	h.Write(balance)
-	io.WriteString(h, luaMod+socialMod+uiMod+modsLua)
+	io.WriteString(h, luaMod+socialMod+uiMod+modsLua+chatLua)
 	for _, k := range keys {
 		fmt.Fprintln(h, k, m[k].H)
 	}
@@ -435,6 +442,7 @@ func main() {
 	}
 }
 
+func itoa(n int) string { return strconv.Itoa(n) }
 func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
 
 // Player 1: WASD to move, U I O / J K L to attack, P and Q for the two extra

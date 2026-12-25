@@ -312,3 +312,22 @@ func TestShared(t *testing.T) {
 		t.Error(both, locked, p)
 	}
 }
+
+func TestChat(t *testing.T) {
+	bad := rot13("shpx")
+	for in, want := range map[string]string{"good game!": "good game!", "nice pass, hit me": "nice pass, hit me", "you " + bad + "!": "you *****", strings.Join(strings.Split(bad, ""), " ") + " ok": "* * * * ok", "a\nb|c\x07": "abc"} {
+		if g := cleanChat(in); g != want {
+			t.Errorf("%d: got %q", len(in), g)
+		}
+	}
+	if len(cleanChat(strings.Repeat("a b", 90))) > chatMax {
+		t.Error("too long")
+	}
+	a := &app{dir: t.TempDir()}
+	os.MkdirAll(filepath.Join(a.dir, "save", "online"), 0o755)
+	a.chatIn("A#1", "hi")
+	a.chatIn("A#1", "flood")
+	if b, _ := os.ReadFile(filepath.Join(a.dir, "save", "online", "chat.txt")); string(b) != "id=1\nA#1: hi\nend\n" {
+		t.Errorf("%q", b)
+	}
+}

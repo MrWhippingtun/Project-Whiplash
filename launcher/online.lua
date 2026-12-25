@@ -129,7 +129,11 @@ local function playMatch(s)
 					main.teamMenu[side].tag = true
 				end
 			end
+			online.fighting = true
+			online.chatStart()
 			f()
+			online.fighting = false
+			online.chatReset()
 			main.f_default()
 		end
 	end
