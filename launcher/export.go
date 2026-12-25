@@ -34,6 +34,7 @@ func exportMobile(base, out string) error {
 		"font/game-menu.ttf":         menuTTF,
 		"font/game-menu-LICENSE.txt": fontLicense,
 		"external/mods/online.lua":   []byte(luaMod),
+		"external/mods/ui.lua":       []byte(uiMod),
 		"external/icons/game.png":    icon,
 	}
 	var names []string

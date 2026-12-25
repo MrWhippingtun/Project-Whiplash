@@ -471,7 +471,7 @@ func restyle(in []string) []byte {
 	var o []string
 	sec, skip := "", false
 	used := map[string]bool{}
-	looks := map[string]map[string]string{"[title info]": titleLook, "[select info]": selectLook()}
+	looks := map[string]map[string]string{"[title info]": uiTitle(titleLook), "[option info]": uiOption(), "[select info]": selectLook()}
 	finish := func() {
 		m := looks[sec]
 		for _, k := range sortedKeys(m) {
@@ -497,7 +497,7 @@ func restyle(in []string) []byte {
 				if sec == "["+b+"bgdef]" {
 					o = append(o, l, "spr = title.sff", "bgclearcolor = 10,7,24")
 					if b == "title" {
-						o = append(o, strings.Split(titleBG, "\n")...)
+						o = append(o, strings.Split(uiTitleBG(), "\n")...)
 					} else if b == "select" {
 						o = append(o, strings.Split(selectBG, "\n")...)
 					} else {

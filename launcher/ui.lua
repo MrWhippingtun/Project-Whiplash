@@ -1,0 +1,183 @@
+-- Mouse, gamepad Back button and Menu Style. Loaded from external/mods.
+ui = {}
+
+--;=== saved menu style ===
+local prefs = {accent = 'default', side = 'left', size = 'normal', dim = 'off', logo = 'show'}
+do
+	local f = io.open('save/ui.txt', 'r')
+	if f then
+		for l in f:lines() do
+			local k, v = l:match('^(%w+)=(%w+)')
+			if k and prefs[k] then prefs[k] = v end
+		end
+		f:close()
+	end
+end
+local function savePrefs()
+	local f = io.open('save/ui.txt', 'w')
+	if not f then return end
+	for k, v in pairs(prefs) do f:write(k .. '=' .. v .. '\n') end
+	f:close()
+end
+local choices = {
+	accent = {'default', 'red', 'orange', 'gold', 'green', 'blue', 'purple', 'pink', 'white'},
+	side = {'left', 'right'}, size = {'small', 'normal', 'large'},
+	dim = {'off', 'low', 'high'}, logo = {'show', 'hide'},
+}
+local colours = {red = {255, 72, 104}, orange = {255, 140, 40}, gold = {255, 205, 60}, green = {70, 220, 120},
+	blue = {80, 160, 255}, purple = {170, 110, 255}, pink = {255, 110, 200}, white = {255, 255, 255}}
+-- the highlighted menu text takes the accent colour
+local lit = {}
+for _, sec in ipairs({motif.title_info, motif.option_info}) do
+	lit[sec.menu.item.active.TextSpriteData] = true
+end
+local realReset = textImgReset
+function textImgReset(sprite, ...)
+	realReset(sprite, ...)
+	local c = lit[sprite] and colours[prefs.accent]
+	if c then textImgSetColor(sprite, c[1], c[2], c[3]) end
+end
+local function label(v) return v:sub(1, 1):upper() .. v:sub(2) end
+for key, list in pairs(choices) do
+	local name = 'ui' .. key
+	options.t_vardisplay[name] = function() return label(prefs[key]) end
+	options.t_itemname[name] = function(t, item)
+		local d = 0
+		if getInput(-1, motif.option_info.menu.add.key, motif.option_info.menu.done.key) then d = 1
+		elseif getInput(-1, motif.option_info.menu.subtract.key) then d = -1 end
+		if d ~= 0 then
+			sndPlay(motif.Snd, motif.option_info.cursor.move.snd[1], motif.option_info.cursor.move.snd[2])
+			local at = 1
+			for i, v in ipairs(list) do if v == prefs[key] then at = i end end
+			prefs[key] = list[(at - 1 + d) % #list + 1]
+			t.items[item].vardisplay = label(prefs[key])
+			savePrefs()
+		end
+		return true
+	end
+end
+
+local shade
+local realBgDraw = bgDraw
+function bgDraw(bg, layer, ...)
+	realBgDraw(bg, layer, ...)
+	if prefs.dim == 'off' or (layer or 0) ~= 0 then return end
+	if not shade then
+		shade = rectNew()
+		rectSetLocalcoord(shade, 1280, 720)
+		rectSetWindow(shade, 0, 0, 1280, 720)
+		rectSetColor(shade, 0, 0, 0)
+	end
+	rectSetAlpha(shade, prefs.dim == 'low' and 90 or 160, prefs.dim == 'low' and 166 or 96)
+	rectUpdate(shade)
+	rectDraw(shade)
+end
+
+--;=== mouse and pad, read once a frame ===
+local mx, my, lefts, rights = 0, 0, nil, 0
+local moved, click, back, overRow = false, false, false, false
+local padHeld, padEdge = false, false
+local function poll()
+	moved, click, back, overRow = false, false, false, false
+	local held = getJoystickKey() == 'B'
+	padHeld, padEdge = held, held and not padHeld
+	local f = io.open('save/online/mouse.txt', 'r')
+	if not f then return end
+	local x, y, l, r = (f:read('*a') or ''):match('^(%d+) (%d+) (%d+) (%d+) end')
+	f:close()
+	if not x then return end
+	x, y, l, r = tonumber(x), tonumber(y), tonumber(l), tonumber(r)
+	if lefts then
+		moved, click, back = x ~= mx or y ~= my, l > lefts, r > rights
+	end
+	mx, my, lefts, rights = x, y, l, r
+end
+local realRefresh = refresh
+function refresh(...)
+	realRefresh(...)
+	poll()
+end
+function ui.padB() return padEdge end
+
+-- which of the engine's key lists is being asked about
+local function kind(keys)
+	for _, n in ipairs({'title_info', 'option_info', 'replay_info'}) do
+		local m = motif[n] and motif[n].menu
+		if m then
+			if m.done and keys == m.done.key then return 'done' end
+			if m.cancel and keys == m.cancel.key then return 'cancel' end
+		end
+	end
+	for _, p in ipairs({'p1', 'p2'}) do
+		for _, n in ipairs({'teammenu', 'palmenu'}) do
+			local m = motif.select_info[p][n]
+			if m and m.done and keys == m.done.key then return 'pick' end
+		end
+	end
+end
+local realInput = getInput
+function getInput(players, ...)
+	local rest = {}
+	for _, keys in ipairs({...}) do
+		local k = kind(keys)
+		if k == 'cancel' and (padEdge or back) then return true end
+		if not netPlay() and click and (k == 'pick' or (k == 'done' and overRow)) then return true end
+		-- the pad's B is also an attack button, which menus would take as "confirm"
+		if not (k == 'done' and padHeld) then table.insert(rest, keys) end
+	end
+	if #rest == 0 then return false end
+	return realInput(players, unpack(rest))
+end
+
+--;=== hovering over menu rows ===
+local realCalc = main.f_menuCommonCalc
+function main.f_menuCommonCalc(t, item, cursorPosY, moveTxt, sec, ...)
+	local m = sec.menu or sec
+	if (moved or click) and m.pos and m.boxcursor and m.item and m.item.spacing[2] > 0 then
+		local c = m.boxcursor.coords
+		local visible = #t
+		if m.window and (m.window.visibleitems or 0) > 0 then visible = math.min(visible, m.window.visibleitems) end
+		local row = math.floor((my - (m.pos[2] + c[2])) / m.item.spacing[2]) + 1
+		local new = item - cursorPosY + row
+		if row >= 1 and row <= visible and mx >= m.pos[1] + c[1] - 30 and mx <= m.pos[1] + math.max(c[3], 420)
+			and t[new] and not t[new].itemname:match('^spacer%d*$') then
+			if new ~= item then sndPlay(motif.Snd, sec.cursor and sec.cursor.move.snd[1] or 100, sec.cursor and sec.cursor.move.snd[2] or 0) end
+			item, cursorPosY, overRow = new, row, true
+		end
+	end
+	return realCalc(t, item, cursorPosY, moveTxt, sec, ...)
+end
+
+--;=== character select (never online: both games must see the same inputs) ===
+local realSelect = start.f_selectMenu
+function start.f_selectMenu(side, cmd, player, member, selectState)
+	if side ~= 1 or selectState ~= 0 or not (moved or click) or netPlay() or replay() or not start.c[player] then
+		return realSelect(side, cmd, player, member, selectState)
+	end
+	local s, over = motif.select_info, false
+	for y = 0, s.rows - 1 do
+		for x = 0, s.columns - 1 do
+			local c = start.t_grid[y + 1] and start.t_grid[y + 1][x + 1]
+			if c and c.char ~= nil and c.hidden ~= 2 and c.skip ~= 1 then
+				local px, py = s.pos[1] + c.x, s.pos[2] + c.y
+				if mx >= px and mx < px + s.cell.size[1] and my >= py and my < py + s.cell.size[2] then
+					start.c[player].selX, start.c[player].selY, over = x, y, true
+				end
+			end
+		end
+	end
+	if not (over and click) then return realSelect(side, cmd, player, member, selectState) end
+	local realPal = main.f_btnPalNo
+	main.f_btnPalNo = function() return 1 end
+	local a, b = realSelect(side, cmd, player, member, selectState)
+	main.f_btnPalNo = realPal
+	return a, b
+end
+
+-- a mouse click has no controller number, which the menus need: count it as player 1
+local realLast = getLastInputController
+function getLastInputController()
+	local n = realLast()
+	if n < 1 then return 1 end
+	return n
+end

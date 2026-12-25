@@ -254,6 +254,7 @@ func (a *app) extras(sel []byte, resume bool) map[string]out {
 		"font/game-menu-LICENSE.txt": {data: fontLicense},
 		"external/icons/game.png":    {data: icon},
 		"external/mods/online.lua":   {data: []byte(luaMod)},
+		"external/mods/ui.lua":       {data: []byte(uiMod)},
 		"save/config.ini":            {data: []byte(a.settings())},
 	}
 	if a.motif != "data/ikemen1/system.def" {
@@ -289,13 +290,14 @@ func (a *app) loadOfficial() error {
 	h := sha256.New()
 	fmt.Fprintln(h, version, a.engine, a.scripts, a.motif)
 	h.Write(balance)
-	io.WriteString(h, luaMod)
+	io.WriteString(h, luaMod+uiMod)
 	for _, k := range keys {
 		fmt.Fprintln(h, k, m[k].H)
 	}
 	a.fp = hex.EncodeToString(h.Sum(nil))
 	sel, chars, _ := buildSelect(v.read(a.selPath), "", v)
 	gridCells = chars + 1
+	loadUI(a.dirOf("official"))
 	return a.build(a.dirOf("official"), m, func(h string) string { return p[h] }, a.extras([]byte(sel), false))
 }
 
@@ -335,6 +337,7 @@ func (a *app) run() error {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		go a.serve(a.commands(ctx, dir))
+		go watchMouse(ctx, dir, c.Process.Pid)
 		err := c.Wait()
 		cancel()
 		a.mu.Lock()
