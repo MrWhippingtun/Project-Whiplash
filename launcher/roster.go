@@ -460,9 +460,9 @@ func menuEdit(p string, b []byte) []byte {
 
 // titleLook replaces the stock title screen settings with a simple left-hand list.
 var titleLook = map[string]string{
-	"menu.pos": "88, 392", "menu.item.font": "10,0,1, 150,146,150", "menu.item.active.font": "10,0,1, 255,255,255",
-	"menu.item.spacing": "0, 54", "menu.window.margins.y": "46, 14", "menu.window.visibleitems": "6",
-	"menu.boxcursor.visible": "1", "menu.boxcursor.coords": "-24,-37,-16,3", "menu.boxcursor.col": "214, 40, 34", "menu.boxcursor.pulse": "0, 255, 60",
+	"menu.pos": "88, 356", "menu.item.font": "10,0,1, 196,190,214", "menu.item.active.font": "10,0,1, 255,255,255",
+	"menu.item.spacing": "0, 50", "menu.window.margins.y": "46, 14", "menu.window.visibleitems": "7",
+	"menu.boxcursor.visible": "1", "menu.boxcursor.coords": "-24,-37,-16,3", "menu.boxcursor.col": "255, 72, 104", "menu.boxcursor.pulse": "0, 255, 60",
 	"footer.title.scale": "0,0", "footer.info.scale": "0,0", "footer.version.scale": "0,0", "footer.overlay.window": "0, 719, 1, 720", "footer.overlay.col": "0, 0, 0",
 	"textinput.offset": "90, 392", "connecting.offset": "90, 392", "connecting.font": "7,0,1",
 }
@@ -471,14 +471,15 @@ func restyle(in []string) []byte {
 	var o []string
 	sec, skip := "", false
 	used := map[string]bool{}
+	looks := map[string]map[string]string{"[title info]": titleLook, "[select info]": selectLook()}
 	finish := func() {
-		if sec == "[title info]" {
-			for _, k := range sortedKeys(titleLook) {
-				if !used[k] {
-					o = append(o, k+" = "+titleLook[k])
-				}
+		m := looks[sec]
+		for _, k := range sortedKeys(m) {
+			if !used[k] {
+				o = append(o, k+" = "+m[k])
 			}
 		}
+		used = map[string]bool{}
 	}
 	for _, l := range in {
 		t := strings.TrimSpace(l)
@@ -489,14 +490,16 @@ func restyle(in []string) []byte {
 				sec = sec[:i+1]
 			}
 			skip = false
-			for _, b := range []string{"title", "option", "replay"} {
+			for _, b := range []string{"title", "option", "replay", "select"} {
 				if strings.HasPrefix(sec, "["+b+"bg ") {
 					skip = true
 				}
 				if sec == "["+b+"bgdef]" {
-					o = append(o, l, "spr = title.sff", "bgclearcolor = 9,8,11")
+					o = append(o, l, "spr = title.sff", "bgclearcolor = 10,7,24")
 					if b == "title" {
 						o = append(o, strings.Split(titleBG, "\n")...)
+					} else if b == "select" {
+						o = append(o, strings.Split(selectBG, "\n")...)
 					} else {
 						o = append(o, "["+l[strings.IndexByte(l, '[')+1:strings.Index(strings.ToLower(l), "def")]+" Back]", "type = normal", "spriteno = 10,4", "layerno = 0", "start = -640,0")
 					}
@@ -511,17 +514,20 @@ func restyle(in []string) []byte {
 		if skip {
 			continue
 		}
-		if sec == "[title info]" {
+		if m := looks[sec]; m != nil {
 			k, _, _ := strings.Cut(t, "=")
 			k = strings.TrimSpace(k)
-			if v, ok := titleLook[k]; ok {
+			if sec == "[select info]" && dropSelect(k) {
+				continue
+			}
+			if v, ok := m[k]; ok {
 				used[k] = true
 				l = k + " = " + v
 			}
 		}
-		o = append(o, l)
+		o = append(o, swapFont(l))
 		if sec == "[files]" && strings.HasPrefix(t, "font9") && !strings.HasPrefix(t, "font9.") {
-			o = append(o, "font10 = game-menu.def")
+			o = append(o, "font10 = game-menu.def", "font11 = game-name.def", "font12 = game-small.def")
 		}
 	}
 	finish()
@@ -542,30 +548,12 @@ type = normal
 spriteno = 10,0
 layerno = 0
 start = -640,0
-[TitleBG Mist]
-type = normal
-spriteno = 10,2
-mask = 1
-layerno = 0
-start = -640,0
-tile = 1,0
-velocity = -0.35,0
-[TitleBG Embers]
-type = normal
-spriteno = 10,3
-mask = 1
-layerno = 0
-start = -640,0
-tile = 1,1
-velocity = 0.25,-0.6
 [TitleBG Name]
 type = normal
 spriteno = 10,1
 mask = 1
 layerno = 0
 start = -556,70`
-
-const menuFont = "[FNT v2]\r\nfntversion = 2,00\r\nname = \"Oswald\"\r\n\r\n[Def]\r\nType = truetype\r\nSize = 13,40\r\nSpacing = 1,1\r\nOffset = 0,0\r\nFile = game-menu.ttf\r\nBlend = 1\r\n"
 
 //go:embed option_menu.txt
 var optionMenu string

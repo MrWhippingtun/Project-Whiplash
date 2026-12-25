@@ -246,7 +246,10 @@ func (a *app) extras(sel []byte, resume bool) map[string]out {
 		a.selPath:                    {data: sel},
 		"data/balance.zss":           {data: balance},
 		"data/title.sff":             {data: titleArt},
-		"font/game-menu.def":         {data: []byte(menuFont)},
+		"font/game-menu.def":         {data: []byte(fontDef("Oswald SemiBold", "game-menu.ttf", 40))},
+		"font/game-name.def":         {data: []byte(fontDef("Oswald SemiBold", "game-menu.ttf", 36))},
+		"font/game-small.def":        {data: []byte(fontDef("Oswald Medium", "game-small.ttf", 26))},
+		"font/game-small.ttf":        {data: smallTTF},
 		"font/game-menu.ttf":         {data: menuTTF},
 		"font/game-menu-LICENSE.txt": {data: fontLicense},
 		"external/icons/game.png":    {data: icon},
@@ -291,7 +294,8 @@ func (a *app) loadOfficial() error {
 		fmt.Fprintln(h, k, m[k].H)
 	}
 	a.fp = hex.EncodeToString(h.Sum(nil))
-	sel, _, _ := buildSelect(v.read(a.selPath), "", v)
+	sel, chars, _ := buildSelect(v.read(a.selPath), "", v)
+	gridCells = chars + 1
 	return a.build(a.dirOf("official"), m, func(h string) string { return p[h] }, a.extras([]byte(sel), false))
 }
 

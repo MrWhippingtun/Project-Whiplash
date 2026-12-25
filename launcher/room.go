@@ -833,7 +833,8 @@ func (a *app) prepareCustom(p *peer, host bool) error {
 	}
 	m := asManifest(plan)
 	v := a.view(m, src)
-	sel, _, _ := buildSelect(v.read(a.selPath), "", v)
+	sel, chars, _ := buildSelect(v.read(a.selPath), "", v)
+	gridCells = chars + 1
 	if err := a.build(a.dirOf("custom"), m, src, a.extras([]byte(sel), true)); err != nil {
 		return err
 	}

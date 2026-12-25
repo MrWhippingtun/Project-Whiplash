@@ -30,4 +30,5 @@ For Custom Characters, put your extra characters in `my_characters`. Your friend
 
 - Ikemen GO engine: MIT, see `LICENSE-ikemen-go.txt`.
 - Stock art, sounds and test characters: see `LICENSE-stock-art.txt`. Kung Fu Man, his stages and the MUGEN fonts are by Elecbyte and are **non-commercial only**.
+- Background scene: MrWhippingtun.
 - Menu font: Oswald, SIL Open Font License, see `launcher/font_license.txt`.

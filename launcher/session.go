@@ -311,6 +311,16 @@ func (a *app) build(dir string, plan manifest, src func(string) string, extra ma
 				continue
 			}
 		}
+		if k == "data/ikemen1/system.sff" {
+			b, err := os.ReadFile(from)
+			if err != nil {
+				return err
+			}
+			if b, err = addBoxes(b); err == nil {
+				want[x.P] = out{data: b}
+				continue
+			}
+		}
 		want[x.P] = out{from: from}
 	}
 	local := []string{a.exe}

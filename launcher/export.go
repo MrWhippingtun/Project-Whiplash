@@ -15,11 +15,22 @@ func exportMobile(base, out string) error {
 	if err != nil {
 		return err
 	}
+	sff, err := os.ReadFile(filepath.Join(base, "data", "ikemen1", "system.sff"))
+	if err != nil {
+		return err
+	}
+	if sff, err = addBoxes(sff); err != nil {
+		return err
+	}
 	files := map[string][]byte{
 		"data/ikemen1/system.def":    menuEdit("data/ikemen1/system.def", b),
+		"data/ikemen1/system.sff":    sff,
 		"data/title.sff":             titleArt,
 		"data/balance.zss":           balance,
-		"font/game-menu.def":         []byte(menuFont),
+		"font/game-menu.def":         []byte(fontDef("Oswald SemiBold", "game-menu.ttf", 40)),
+		"font/game-name.def":         []byte(fontDef("Oswald SemiBold", "game-menu.ttf", 36)),
+		"font/game-small.def":        []byte(fontDef("Oswald Medium", "game-small.ttf", 26)),
+		"font/game-small.ttf":        smallTTF,
 		"font/game-menu.ttf":         menuTTF,
 		"font/game-menu-LICENSE.txt": fontLicense,
 		"external/mods/online.lua":   []byte(luaMod),
@@ -34,7 +45,7 @@ func exportMobile(base, out string) error {
 		if err := os.WriteFile(p, c, 0o644); err != nil {
 			return err
 		}
-		if n != "data/ikemen1/system.def" {
+		if !strings.HasPrefix(n, "data/ikemen1/") {
 			names = append(names, n)
 		}
 	}
