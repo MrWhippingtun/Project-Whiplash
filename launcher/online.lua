@@ -94,7 +94,7 @@ local function playMatch(s)
 				return
 			end
 		end
-		if esc() then
+		if esc() or (ui and ui.padB()) then
 			esc(false)
 			exitNetPlay()
 			send('leave')
@@ -182,7 +182,7 @@ function online.session(cmd)
 			resetKey()
 			while #s.lines > 0 do
 				draw(l)
-				if os.time() - t1 >= 2 and (esc() or getInput(-1, motif[main.group].menu.done.key)) then break end
+				if os.time() - t1 >= 2 and (esc() or (ui and ui.padB()) or getInput(-1, motif[main.group].menu.done.key)) then break end
 			end
 			esc(false)
 			resetKey()
@@ -190,7 +190,7 @@ function online.session(cmd)
 			return
 		else
 			draw(fresh and #s.lines > 0 and s.lines or {'One moment...'})
-			if esc() then
+			if esc() or (ui and ui.padB()) then
 				esc(false)
 				send('leave')
 				before, cmd, t0 = s.id, 'leave', os.time()

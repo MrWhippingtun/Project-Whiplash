@@ -264,6 +264,7 @@ func (a *app) extras(sel []byte, resume bool) map[string]out {
 		"external/icons/game.png":       {data: icon},
 		"external/mods/online_mods.lua": {data: []byte(modsLua)},
 		"external/mods/social.lua":      {data: []byte(socialMod)},
+		"external/mods/ui.lua":          {data: []byte(uiMod)},
 		"external/mods/online.lua":      {data: []byte(luaMod)},
 		"save/config.ini":               {data: []byte(a.settings())},
 	}
@@ -300,13 +301,14 @@ func (a *app) loadOfficial() error {
 	h := sha256.New()
 	fmt.Fprintln(h, version, a.engine, a.scripts, a.motif)
 	h.Write(balance)
-	io.WriteString(h, luaMod+socialMod)
+	io.WriteString(h, luaMod+socialMod+uiMod+modsLua)
 	for _, k := range keys {
 		fmt.Fprintln(h, k, m[k].H)
 	}
 	a.fp = hex.EncodeToString(h.Sum(nil))
 	sel, chars, _ := buildSelect(v.read(a.selPath), "", v)
 	gridCells = chars + 1
+	loadUI(a.dirOf("official"))
 	return a.build(a.dirOf("official"), m, func(h string) string { return p[h] }, a.extras([]byte(sel), false))
 }
 
@@ -360,6 +362,7 @@ func (a *app) run() error {
 			close(one)
 			go a.serve(one)
 		}
+		go watchMouse(ctx, dir, c.Process.Pid)
 		err := c.Wait()
 		cancel()
 		a.mu.Lock()
