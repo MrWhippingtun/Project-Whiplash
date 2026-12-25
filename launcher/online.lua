@@ -1,0 +1,276 @@
+-- Online modes and extra settings. Talks to the launcher through small text
+-- files in save/online, because the game itself has no networking for lobbies.
+online = {seq = 0, winner = -1}
+local DIR = 'save/online/'
+
+local function send(cmd)
+	online.seq = online.seq + 1
+	local name = string.format('%scmd%06d', DIR, online.seq)
+	local f = io.open(name .. '.tmp', 'w')
+	if f == nil then return end
+	f:write(cmd)
+	f:close()
+	os.rename(name .. '.tmp', name .. '.txt')
+end
+
+local function state()
+	local f = io.open(DIR .. 'state.txt', 'r')
+	if f == nil then return online.last or {lines = {}} end
+	local txt = f:read('*a')
+	f:close()
+	if not txt or not txt:match('\nend%s*$') then return online.last or {lines = {}} end
+	local s = {lines = {}}
+	for l in txt:gmatch('[^\r\n]+') do
+		local k, v = l:match('^(%w+)=(.*)$')
+		if k == 'line' then
+			table.insert(s.lines, v)
+		elseif k then
+			s[k] = v
+		end
+	end
+	online.last = s
+	return s
+end
+
+local function draw(lines)
+	local m = motif[main.group]
+	clearColor(motif[main.background].bgclearcolor[1], motif[main.background].bgclearcolor[2], motif[main.background].bgclearcolor[3])
+	bgDraw(motif[main.background].BGDef, 0)
+	bgDraw(motif[main.background].BGDef, 1)
+	rectDraw(m.textinput.overlay.RectData)
+	textImgReset(m.textinput.TextSpriteData)
+	textImgSetPos(m.textinput.TextSpriteData, 90, 350)
+	local k = math.min(1, 12 / math.max(1, #lines))
+	textImgSetScale(m.textinput.TextSpriteData, k, k)
+	textImgSetText(m.textinput.TextSpriteData, table.concat(lines, '\\n'))
+	textImgDraw(m.textinput.TextSpriteData)
+	main.f_preloadTick(1)
+	refresh()
+end
+
+local origGame = game
+function game(...)
+	local w, c = origGame(...)
+	online.winner = getWinnerTeam()
+	if w ~= nil and w >= 1 then online.winner = w end
+	online.played = true
+	return w, c
+end
+
+local origSelect = start.f_selectScreen
+function start.f_selectScreen(...)
+	if online.single and online.played then return false end
+	return origSelect(...)
+end
+
+local function warned()
+	local t = getSessionWarning()
+	return t ~= nil and t ~= ''
+end
+
+local function playMatch(s)
+	local host = s.role == 'host'
+	local t0 = os.time()
+	online.winner, online.played, online.single = -1, false, s.single == '1'
+	enterNetPlay(host and '' or '127.0.0.1')
+	local tick = 0
+	while not connected() do
+		tick = tick + 1
+		if tick % 10 == 0 then
+			local n = state()
+			if n.mode ~= 'play' or n.n ~= s.n or os.time() - t0 > 60 then
+				exitNetPlay()
+				send('result ' .. s.n .. ' none')
+				return
+			end
+		end
+		if esc() then
+			esc(false)
+			exitNetPlay()
+			send('leave')
+			return
+		end
+		draw({'Get ready!', '', 'You  VS  ' .. (s.vs or '?')})
+	end
+	replayRecord('save/replays/' .. os.date('%Y-%m-%d_%Hh%Mm%Ss') .. '.replay')
+	local fine, synced = pcall(synchronize)
+	if fine and synced then
+		-- The engine copies the other player's settings here, including lines of
+		-- Lua code. Put those back so a hacked game can't run code on this PC.
+		modifyGameOption('Common.Lua', {'loop()'})
+		modifyGameOption('Common.Modules', {})
+		main.f_clearShuffleTables()
+		do
+			main.f_default()
+			local f = main.t_itemname.netplayversus({{itemname = 'netplayversus'}}, 1)
+			for side = 1, online.single and 2 or 0 do
+				main.teamMenu[side].simul = false
+				main.teamMenu[side].tag = false
+				main.teamMenu[side].turns = false
+				main.teamMenu[side].single = true
+			end
+			f()
+			main.f_default()
+		end
+	end
+	local r
+	if online.winner == 1 or online.winner == 2 then
+		r = ((online.winner == 1) == host) and 'win' or 'loss'
+	elseif online.winner == 0 then
+		r = 'draw'
+	else -- nobody finished: whoever got disconnected on didn't quit
+		r = (not fine and 'none') or (warned() and 'left') or 'quit'
+	end
+	replayStop()
+	exitNetPlay()
+	exitReplay()
+	getSessionWarning()
+	online.single = false
+	esc(false)
+	send('result ' .. s.n .. ' ' .. r)
+	bgReset(motif[main.background].BGDef)
+	playBgm({source = 'motif.title', interrupt = true})
+end
+
+-- Runs one online session (lobby screens and matches) until it ends.
+function online.session(cmd)
+	local s0 = state()
+	local before = s0.id
+	if cmd then send(cmd) end
+	local t0, done, tick, s = os.time(), {}, 0, s0
+	resetKey()
+	while true do
+		tick = tick + 1
+		if tick % 8 == 0 then s = state() end
+		local fresh = cmd == nil or s.id ~= before
+		if not fresh and os.time() - t0 > 6 then
+			main.f_warning('Online play needs the launcher.\nClose this and open the game with its own\nprogram, not Ikemen_GO.exe.', motif[main.group], motif[main.background])
+			return
+		end
+		if fresh and s.mode == 'restart' then
+			os.exit(0)
+		elseif fresh and s.mode == 'play' and not done[s.n] then
+			done[s.n] = true
+			playMatch(s)
+			resetKey()
+			s = state()
+		elseif fresh and (s.mode == 'over' or s.mode == 'idle') then
+			local l, t1 = {}, os.time()
+			for _, v in ipairs(s.lines) do table.insert(l, v) end
+			table.insert(l, '')
+			table.insert(l, 'Press ENTER or START')
+			resetKey()
+			while #s.lines > 0 do
+				draw(l)
+				if os.time() - t1 >= 2 and (esc() or getInput(-1, motif[main.group].menu.done.key)) then break end
+			end
+			esc(false)
+			resetKey()
+			send('ok')
+			return
+		else
+			draw(fresh and #s.lines > 0 and s.lines or {'One moment...'})
+			if esc() then
+				esc(false)
+				send('leave')
+				before, cmd, t0 = s.id, 'leave', os.time()
+			elseif getInput(-1, motif[main.group].menu.done.key) then
+				send('ready')
+				sndPlay(motif.Snd, motif[main.group].cursor.move.snd[1], motif[main.group].cursor.move.snd[2])
+				resetKey()
+			end
+		end
+	end
+end
+
+local function ask(text, default)
+	local m = motif[main.group]
+	return main.f_drawInput(m.textinput.TextSpriteData, text, m, motif[main.background], m.textinput.overlay.RectData, default)
+end
+
+for item, cmd in pairs({oranked = 'ranked', okoth = 'koth', ofriend = 'friend', ocustom = 'custom'}) do
+	main.t_itemname[item] = function(t, i)
+		main.f_waitForPreloads(true)
+		online.session(cmd)
+		return nil
+	end
+end
+main.t_itemname.ojoin = function(t, i)
+	main.f_waitForPreloads(true)
+	-- a code you just copied is filled in already
+	local clip = (getClipboardString() or ''):upper():match('^%s*(%w%w%w%w%-%w%w%w%w)%s*$') or ''
+	local c = ask('Room code (ABCD-2345), then press ENTER.\\nBACKSPACE erases.', clip)
+	if c ~= '' then online.session('join ' .. c:gsub('[\r\n]', '')) end
+	return nil
+end
+main.t_itemname.oname = function(t, i)
+	local c = ask('Type your player name and press ENTER.')
+	if c ~= '' then send('name ' .. c:gsub('[\r\n]', '')) end
+	return nil
+end
+
+-- Continue a session after the launcher swapped the character set.
+local first = true
+hook.add('main.menu.loop', 'online', function()
+	if not first then return end
+	first = false
+	-- keep only this game's own menu entries (the engine adds its defaults)
+	if main.menu.submenu.menuoffline ~= nil then
+		for i = #main.menu.items, 1, -1 do
+			local n = main.menu.items[i].itemname
+			if not (n == 'menuonline' or n == 'menuoffline' or n == 'replay' or n == 'oname' or n == 'options' or n == 'exit') then
+				table.remove(main.menu.items, i)
+			end
+		end
+	end
+	if state().resume == '1' then
+		main.f_waitForPreloads(true)
+		bgReset(motif[main.background].BGDef)
+		online.session(nil)
+	end
+end)
+
+--;=== extra settings ===
+local function cycle(list, cur, dir)
+	local at = 1
+	for i, v in ipairs(list) do if v[1] == cur then at = i end end
+	return list[(at - 1 + dir) % #list + 1]
+end
+local function dirPressed()
+	if getInput(-1, motif.option_info.menu.add.key, motif.option_info.menu.done.key) then return 1 end
+	if getInput(-1, motif.option_info.menu.subtract.key) then return -1 end
+end
+local cams = {{0, 'Normal', 0, false}, {0.8, 'Far', 0.9, true}, {0.75, 'Farther', 0.85, true}}
+local sizes = {{0, 'Default'}, {960, '960x540'}, {1280, '1280x720'}, {1600, '1600x900'}, {1920, '1920x1080'}, {2560, '2560x1440'}, {3840, '3840x2160'}}
+local function near(list, v)
+	for _, x in ipairs(list) do if math.abs(x[1] - v) < 0.001 then return x end end
+	return list[1]
+end
+options.t_vardisplay.camera = function() return near(cams, gameOption('Debug.ForceStageZoomout'))[2] end
+options.t_vardisplay.windowsize = function() return near(sizes, gameOption('Video.WindowWidth'))[2] end
+options.t_itemname.camera = function(t, item, cursorPosY, moveTxt)
+	local d = dirPressed()
+	if d then
+		sndPlay(motif.Snd, motif.option_info.cursor.move.snd[1], motif.option_info.cursor.move.snd[2])
+		local c = cycle(cams, near(cams, gameOption('Debug.ForceStageZoomout'))[1], d)
+		modifyGameOption('Debug.ForceStageZoomout', c[1])
+		modifyGameOption('Debug.ForceStageZoomin', c[3])
+		modifyGameOption('Debug.ForceStageAutoZoom', c[4])
+		t.items[item].vardisplay = options.t_vardisplay.camera()
+		options.modified = true
+	end
+	return true
+end
+options.t_itemname.windowsize = function(t, item, cursorPosY, moveTxt)
+	local d = dirPressed()
+	if d then
+		sndPlay(motif.Snd, motif.option_info.cursor.move.snd[1], motif.option_info.cursor.move.snd[2])
+		local w = cycle(sizes, near(sizes, gameOption('Video.WindowWidth'))[1], d)[1]
+		modifyGameOption('Video.WindowWidth', w)
+		modifyGameOption('Video.WindowHeight', math.floor(w * 9 / 16))
+		t.items[item].vardisplay = options.t_vardisplay.windowsize()
+		options.modified = true
+		options.needReload = true
+	end
+	return true
+end

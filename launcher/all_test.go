@@ -1,0 +1,197 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestSafePath(t *testing.T) {
+	for _, p := range []string{"chars/a/a.def", "chars/a/a.cmd", "stages/x.sff", "sound/été.mp3", "chars/A B/c d.st", "chars/コ/x.air"} {
+		if !safePath(p) {
+			t.Error("should allow", p)
+		}
+	}
+	for _, p := range []string{"", "chars", "../x/y", "chars/../../x.def", "/chars/x.def", "chars\\x.def", "C:/chars/x", "chars/a.exe", "chars/a.EXE", "chars/a.exe.", "chars/a.exe ", "chars/a/x.lua", "external/mods/x.def", "external/script/main.lua", "save/config.ini", "lib/SDL2.dll", "Ikemen_GO.exe", "chars/x.def:evil.exe", "chars/con", "chars/NUL.def", "chars/com1.sff", "chars//x", "chars/a\x00b", "chars/./x", "chars/a.bat", "chars/a.lnk", "Chars/a/a.def", "chars/ /x", "chars/a./x"} {
+		if safePath(p) {
+			t.Error("should refuse", p)
+		}
+	}
+}
+
+const h1 = "1111111111111111111111111111111111111111111111111111111111111111"
+const h2 = "2222222222222222222222222222222222222222222222222222222222222222"
+
+func mk(h string, ps ...string) manifest {
+	m := manifest{}
+	for _, p := range ps {
+		m[strings.ToLower(p)] = entry{p, 5, h}
+	}
+	return m
+}
+
+func TestMerge(t *testing.T) {
+	host := mk(h1, "chars/Ryu/ryu.def", "chars/Ryu/ryu.sff", "data/system.def", "stages/a.def", "chars/Pack/One/one.def")
+	guest := mk(h2, "chars/ryu/ryu.def", "chars/ryu/extra.sff", "chars/Ken/ken.def", "chars/Pack/Two/two.def", "data/system.def", "data/other.def", "stages/a.def", "stages/b.def", "font/x.def")
+	p := merge(host, guest)
+	for k, h := range map[string]string{"chars/ryu/ryu.def": h1, "chars/ken/ken.def": h2, "chars/pack/two/two.def": h2, "chars/pack/one/one.def": h1, "data/system.def": h1, "stages/a.def": h1, "stages/b.def": h2} {
+		if p[k].H != h {
+			t.Error(k, p[k])
+		}
+	}
+	for _, k := range []string{"chars/ryu/extra.sff", "data/other.def", "font/x.def"} {
+		if _, ok := p[k]; ok {
+			t.Error("should not include", k)
+		}
+	}
+	bad := mk(h1, "chars/a/a.def")
+	bad["chars/a/a.def"] = entry{"../../evil", 1, h1}
+	if bad.check() == nil {
+		t.Error("bad list accepted")
+	}
+}
+
+func testView(m map[string]string) fileView {
+	v := fileView{has: func(p string) bool { _, ok := m[strings.ToLower(p)]; return ok }, read: func(p string) string { return m[strings.ToLower(p)] }}
+	for k := range m {
+		v.list = append(v.list, k)
+	}
+	return v
+}
+
+func TestSelect(t *testing.T) {
+	c := "[Files]\ncmd=a.cmd\nsprite=a.sff\n"
+	s := "[StageInfo]\nx=1\n[BGdef]\nspr = %.sff\n"
+	v := testView(map[string]string{"chars/ryu/ryu.def": c, "chars/ken/ken.def": c, "chars/odd/main.def": c, "chars/junk/intro.def": "[x]", "stages/a.def": strings.Replace(s, "%", "a", 1), "stages/a.sff": "", "stages/broken.def": strings.Replace(s, "%", "zz", 1), "chars/z.zip": ""})
+	txt, nc, ns := buildSelect("[Characters]\nryu, stages/gone.def, order=2, arcadepath=evil.lua, unlock=os.execute('x'), 1\nmissing\nslot = {\nmissing\n}\nrandomselect\n[ExtraStages]\nstages/a.def, unlock=os.exit()\n[StoryMode]\npath=evil.lua\n[Options]\narcade.maxmatches=1", "[Characters]\nKEN, random\nryu\nrandomselect", v)
+	if nc != 4 || ns != 1 {
+		t.Error(nc, ns)
+	}
+	for _, x := range []string{"unlock", "os.", "lua", "missing", "gone", "broken", "slot", "Story"} {
+		if strings.Contains(txt, x) {
+			t.Errorf("%q left in:\n%s", x, txt)
+		}
+	}
+	for _, x := range []string{"ryu, order=2\r\n", "KEN, random\r\n", "odd/main.def", "z.zip", "arcade.maxmatches=1"} {
+		if !strings.Contains(txt, x) {
+			t.Errorf("%q not in:\n%s", x, txt)
+		}
+	}
+}
+
+func TestSettings(t *testing.T) {
+	own := parseINI("[Config]\nMotif = data/mine/system.def\nWindowTitle = Mine\nSystem = evil.lua\n[Keys_P1]\na = k\n[Common]\nLua = bad()\nModules = x.lua\n[Options]\nLife = 50")
+	host := []kv{{"Options", "Life", "150"}, {"Config", "Motif", "data/his/system.def"}, {"Config", "System", "evil.lua"}, {"Common", "Lua", "os.execute"}, {"Common", "States", "../../x"}, {"Keys_P1", "a", "q"}, {"Options", "Time", "9\n[Common]\nLua = z"}}
+	o := mergeSettings(own, host)
+	for _, x := range []string{"Life = 150", "data/his/system.def", "a = k", "Lua = loop()", "System = external/script/main.lua"} {
+		if !strings.Contains(o, x) {
+			t.Error("missing", x, "\n", o)
+		}
+	}
+	for _, x := range []string{"evil", "bad()", "x.lua", "os.execute", "..", "a = q", "Life = 50", "Lua = z"} {
+		if strings.Contains(o, x) {
+			t.Error("kept", x, "\n", o)
+		}
+	}
+	d := []byte("a=1\r\nmenu.unlock.arcade = os.execute()\r\nmodule = evil.lua\r\nmodule =    ;External\r\nb=2")
+	if g := string(scrub(d)); strings.Contains(g, "os.") || strings.Contains(g, "evil") || !strings.Contains(g, "b=2") || !strings.Contains(g, ";External") {
+		t.Error(g)
+	}
+}
+
+func TestCodeAndNotes(t *testing.T) {
+	for _, s := range []string{"abcd-2345", " ABCD 2345\n", "abcd2345"} {
+		if c, err := cleanCode(s); c != "ABCD-2345" {
+			t.Error(s, c, err)
+		}
+	}
+	if _, err := cleanCode("abc"); err == nil {
+		t.Error("short code accepted")
+	}
+	a, _ := newBoard("x", "ABCD-2345")
+	b, _ := newBoard("x", "ABCD-2345")
+	c, _ := newBoard("x", "ABCD-2346")
+	s, _ := a.seal(note{Kind: "hello"})
+	if n, err := b.open(s); err != nil || n.Kind != "hello" {
+		t.Error(n, err)
+	}
+	if _, err := c.open(s); err == nil || a.topic == c.topic || strings.Contains(a.topic, "ABCD") {
+		t.Error("wrong code can read notes")
+	}
+}
+
+// Originals must never change, even when a copy is rebuilt.
+func TestOriginalsSafe(t *testing.T) {
+	d := t.TempDir()
+	w := func(p, s string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(d, p)), 0o755)
+		os.WriteFile(filepath.Join(d, p), []byte(s), 0o644)
+	}
+	w("data/select.def", "[Characters]\na")
+	w("data/ikemen1/system.def", "[Files]\nmodule = x.lua\n[Title Info]\nmenu.itemname.menuarcade = A\nmenu.itemname.exit = E\nfoo = 1\n[Option Info]\nbar = 2")
+	w("save/config.ini", "[Keys_P1]\na = k\n[Options]\nLife = 50")
+	w("chars/a/a.def", "[Files]\ncmd=a\nsprite=b")
+	w("game", "exe")
+	for i := 0; i < 2; i++ {
+		a := &app{base: d, home: d + "/online_play", exe: "game"}
+		os.MkdirAll(a.home, 0o755)
+		if err := a.loadOfficial(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for p, s := range map[string]string{"data/select.def": "[Characters]\na", "save/config.ini": "[Keys_P1]\na = k\n[Options]\nLife = 50", "online_play/official/chars/a/a.def": "[Files]\ncmd=a\nsprite=b"} {
+		if b, _ := os.ReadFile(filepath.Join(d, p)); string(b) != s {
+			t.Error(p, string(b))
+		}
+	}
+	b, _ := os.ReadFile(d + "/online_play/official/data/ikemen1/system.def")
+	for _, x := range []string{"x.lua", "itemname.menuarcade"} {
+		if strings.Contains(string(b), x) {
+			t.Error("left", x)
+		}
+	}
+	for _, x := range []string{"oranked", "foo = 1", "bar = 2", "menuvideo.camera"} {
+		if !strings.Contains(string(b), x) {
+			t.Error("missing", x)
+		}
+	}
+	c, _ := os.ReadFile(d + "/online_play/official/save/config.ini")
+	for _, x := range []string{"a = k", "Life = 50", "balance.zss"} {
+		if strings.Count(string(c), x) != 1 {
+			t.Error("config", x, string(c))
+		}
+	}
+}
+
+func TestResults(t *testing.T) {
+	for _, x := range []struct {
+		a, b string
+		w    int
+	}{{"win", "loss", 1}, {"loss", "win", 2}, {"win", "win", 0}, {"left", "quit", 1}, {"quit", "left", 2}, {"left", "left", 0}, {"draw", "draw", 0}, {"win", "none", 0}} {
+		if winner(x.a, x.b) != x.w {
+			t.Error(x)
+		}
+	}
+	a := &app{home: t.TempDir(), me: profile{Rating: 1000}}
+	if d := a.rate(true, 1000); d != 16 {
+		t.Error(d)
+	}
+	if d := a.rate(false, 99999); d < -1 {
+		t.Error("absurd rating used", d)
+	}
+}
+
+func TestKeys(t *testing.T) {
+	stock := []kv{{"Keys_P1", "Joystick", "-1"}, {"Keys_P1", "up", "UP"}, {"Keys_P1", "left", "LEFT"}, {"Keys_P1", "a", "z"}, {"Keys_P1", "b", "x"}, {"Keys_P1", "x", "a"}}
+	for _, c := range [][]kv{nil, stock} {
+		o := defaultKeys(c)
+		if setting(o, "Keys_P1", "up", "") != "w" || setting(o, "Keys_P1", "a", "") != "j" {
+			t.Error(o)
+		}
+	}
+	mine := []kv{{"Keys_P1", "up", "t"}, {"Keys_P1", "a", "z"}}
+	if len(defaultKeys(mine)) != 2 {
+		t.Error("changed the player's own keys")
+	}
+}

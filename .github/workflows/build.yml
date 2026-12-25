@@ -1,0 +1,106 @@
+name: Build WHIPLASH
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+env:
+  ENGINE_TAG: v1.0.0
+  ENGINE_SHA: 81c6da71d689625e20db79586815b695da00dd6d
+  PACK_SHA: 11d6ea7223fc15209664730503412841045f7939
+  DROID_SHA: dbc5cfb49b1fed1d4a732ff48b439dd684d54145
+
+jobs:
+  pc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache-dependency-path: launcher/go.sum
+      - name: Test and build
+        working-directory: launcher
+        env:
+          GOFLAGS: -mod=mod
+        run: |
+          go vet .
+          go test .
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H windowsgui" -o ../WHIPLASH.exe .
+      - name: Put the game folder together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view "$ENGINE_TAG" -R ikemen-engine/Ikemen-GO --json assets --jq '.assets[].name'
+          gh release download "$ENGINE_TAG" -R ikemen-engine/Ikemen-GO -p '*windows*.zip' -D engine
+          mkdir -p x && unzip -q "$(ls engine/*.zip | grep -v x86 | head -1)" -d x
+          root="$(dirname "$(find x -name Ikemen_GO.exe | head -1)")"
+          mkdir -p out && mv "$root" out/WHIPLASH
+          cp WHIPLASH.exe LICENSE-ikemen-go.txt LICENSE-stock-art.txt out/WHIPLASH/
+          mkdir -p out/WHIPLASH/my_characters out/WHIPLASH/my_stages
+          (cd out && zip -qr ../WHIPLASH-PC.zip WHIPLASH)
+          ls -la WHIPLASH-PC.zip WHIPLASH.exe
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(cat VERSION)"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --title "WHIPLASH $(cat VERSION)" --notes "PC: download WHIPLASH-PC.zip, extract it, open WHIPLASH.exe. Android is an early offline test, if it is listed."
+          gh release upload "$tag" WHIPLASH-PC.zip WHIPLASH.exe --clobber
+
+  android:
+    needs: pc
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache-dependency-path: launcher/go.sum
+      - name: Get the engine, stock content and Android wrapper
+        run: |
+          set -euo pipefail
+          get() { git init -q "$3" && git -C "$3" fetch -q --depth 1 "$1" "$2" && git -C "$3" checkout -q FETCH_HEAD; }
+          get https://github.com/ikemen-engine/Ikemen-GO.git "$ENGINE_SHA" engine
+          get https://github.com/ikemen-engine/Ikemen-GO-Screenpack.git "$PACK_SHA" pack
+          get https://github.com/Jesuszilla/ikemen-droid.git "$DROID_SHA" droid
+      - name: Add WHIPLASH's look and rules
+        env:
+          GOFLAGS: -mod=mod
+        run: |
+          set -euo pipefail
+          (cd launcher && go build -o ../wl .)
+          rm -rf pack/.git && cp -rn pack/. engine/
+          ./wl -dir engine -export engine
+          cfg=engine/src/resources/defaultConfig.ini
+          sed -i -E '/^States +=/ s/$/, data\/balance.zss/; s/^(FirstRun +=).*/\1 0/; s/^(WindowTitle +=).*/\1 WHIPLASH/' "$cfg"
+          grep -E '^(States|FirstRun|WindowTitle)' "$cfg"
+          sed -i 's#<string name="app_name"[^<]*</string>#<string name="app_name" translatable="false">WHIPLASH</string>#' droid/app/src/main/res/values/strings.xml
+          sed -i 's/applicationId "org.ikemen_engine.ikemen_go"/applicationId "io.github.mrwhippingtun.whiplash"/' droid/app/build.gradle
+          cat engine/whiplash-manifest.txt >> droid/app/src/main/assets/manifest.txt
+          rm -rf droid/app/src/main/res/mipmap-anydpi-v26
+          for f in droid/app/src/main/res/mipmap-*/ic_launcher*.png; do cp launcher/icon.png "$f"; done
+          mv droid engine/whiplash-droid
+      - name: Build the app
+        run: |
+          set -euo pipefail
+          cd engine
+          f=build/docker/android/docker-compose.yml
+          docker compose -f "$f" build android-build
+          docker compose -f "$f" run --rm -T -e APP_VERSION="WHIPLASH $(cat ../VERSION)" -e ANDROID_APK_REPO=/work/whiplash-droid android-build
+          cp bin/ikemen-go.apk ../WHIPLASH-Android.apk
+          ls -la ../WHIPLASH-Android.apk
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v$(cat VERSION)" WHIPLASH-Android.apk --clobber

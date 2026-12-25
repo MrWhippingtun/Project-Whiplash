@@ -1,0 +1,51 @@
+# data/balance.zss - anti one-shot rules for root players. Deterministic (maps only).
+# Caps: 30% of lifeMax per hit (per frame), 55% per combo, heal 20% per second.
+[StateDef -4]
+
+ignoreHitPause if !isHelper {
+	if roundState != 2 || !alive {
+		map(_bal_prev) := life;
+		map(_bal_start) := life;
+		map(_bal_calm) := 0;
+		map(_bal_heal) := 0;
+		map(_bal_healT) := 0;
+	} else {
+		# Heal limit (training mode refills life itself, so it is exempt)
+		map(_bal_healT) := map(_bal_healT) + 1;
+		if map(_bal_healT) >= 60 {
+			map(_bal_healT) := 0;
+			map(_bal_heal) := 0;
+		}
+		if life > map(_bal_prev) && gameMode != "training" {
+			let room = max(0, lifeMax * 20 / 100 - map(_bal_heal));
+			let gain = min(life - map(_bal_prev), $room);
+			map(_bal_heal) := map(_bal_heal) + $gain;
+			if map(_bal_prev) + $gain < life {
+				lifeSet{value: map(_bal_prev) + $gain}
+			}
+		}
+		# Damage limit: undo anything beyond the caps
+		if life < map(_bal_prev) {
+			map(_bal_calm) := 0;
+			let low = max(map(_bal_prev) - lifeMax * 30 / 100, map(_bal_start) - lifeMax * 55 / 100);
+			if life < $low {
+				lifeSet{value: $low}
+			}
+		}
+		map(_bal_prev) := life;
+		# A combo ends after 6 frames with no hit-stun and no damage
+		if moveType = H {
+			map(_bal_calm) := 0;
+		} else if pauseTime = 0 && hitPauseTime = 0 {
+			map(_bal_calm) := map(_bal_calm) + 1;
+		}
+		if map(_bal_calm) >= 6 {
+			map(_bal_start) := life;
+		}
+		# Damage lands after this state runs but before the KO check:
+		# forbid KO whenever the caps say this frame's hit cannot be lethal
+		if max(map(_bal_prev) - lifeMax * 30 / 100, map(_bal_start) - lifeMax * 55 / 100) > 0 {
+			assertSpecial{flag: noko}
+		}
+	}
+}

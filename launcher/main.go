@@ -1,0 +1,430 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const version = "0.1"
+
+//go:embed online.lua
+var luaMod string
+
+//go:embed balance.zss
+var balance []byte
+
+//go:embed title.sff
+var titleArt []byte
+
+//go:embed menu.ttf
+var menuTTF []byte
+
+//go:embed font_license.txt
+var fontLicense []byte
+
+//go:embed icon.png
+var icon []byte
+
+//go:embed name.txt
+var gameName string
+
+type app struct {
+	base, home, cache, exe string
+	board                  string
+	stuns                  []string
+
+	mu       sync.Mutex
+	dir      string // copy of the game that is running
+	st       map[string]string
+	lines    []string
+	id       int
+	next     string // copy to run after this one closes
+	official manifest
+	offPath  map[string]string
+	selPath  string
+	motif    string
+	engine   string
+	scripts  string
+	fp       string
+	me       profile
+	room     *room
+}
+
+type profile struct {
+	Name                 string
+	Rating, Wins, Losses int
+	Pending              bool // a ranked match started and never finished
+	PendingVs            int
+}
+
+func (a *app) loadProfile() {
+	a.me = profile{Name: "Player", Rating: 1000}
+	b, err := os.ReadFile(filepath.Join(a.home, "profile.json"))
+	if err == nil {
+		json.Unmarshal(b, &a.me)
+	}
+	a.me.Name = cleanName(a.me.Name)
+	if a.me.Pending { // closed the game mid-match
+		a.rate(false, a.me.PendingVs)
+	}
+}
+
+func (a *app) saveProfile() {
+	b, _ := json.Marshal(a.me)
+	f := filepath.Join(a.home, "profile.json")
+	if os.WriteFile(f+".tmp", b, 0o644) == nil {
+		os.Rename(f+".tmp", f)
+	}
+}
+
+// rate applies a normal Elo change and returns it.
+func (a *app) rate(won bool, theirs int) int {
+	theirs = max(100, min(3000, theirs))
+	exp := 1 / (1 + math.Pow(10, float64(theirs-a.me.Rating)/400))
+	d := int(math.Round(32 * (map[bool]float64{true: 1}[won] - exp)))
+	a.me.Rating = max(100, a.me.Rating+d)
+	if won {
+		a.me.Wins++
+	} else {
+		a.me.Losses++
+	}
+	a.me.Pending = false
+	a.saveProfile()
+	return d
+}
+
+var badName = regexp.MustCompile(`[^A-Za-z0-9 _-]`)
+
+func cleanName(s string) string {
+	s = strings.TrimSpace(badName.ReplaceAllString(s, ""))
+	if len(s) > 14 {
+		s = strings.TrimSpace(s[:14])
+	}
+	if s == "" {
+		return "Player"
+	}
+	return s
+}
+
+// --- talking to the game ----------------------------------------------------
+
+func (a *app) set(mode string, kv map[string]string, lines ...string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.id++
+	a.st = map[string]string{"mode": mode, "id": fmt.Sprint(a.id)}
+	for k, v := range kv {
+		a.st[k] = v
+	}
+	if a.dir == a.dirOf("custom") {
+		a.st["resume"] = "1" // the game opens straight into the room
+	}
+	a.lines = lines
+	a.flush()
+}
+
+func (a *app) flush() {
+	var b strings.Builder
+	for k, v := range a.st {
+		b.WriteString(k + "=" + v + "\n")
+	}
+	for _, l := range a.lines {
+		b.WriteString("line=" + strings.ReplaceAll(l, "\n", " ") + "\n")
+	}
+	b.WriteString("end\n")
+	f := filepath.Join(a.dir, "save", "online", "state.txt")
+	if os.WriteFile(f+".tmp", []byte(b.String()), 0o644) != nil {
+		return
+	}
+	for i := 0; i < 40; i++ { // Windows refuses while the game is reading it
+		if os.Rename(f+".tmp", f) == nil {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func (a *app) progress(name string, got, total, sent, sendTotal int64) {
+	l := []string{"CUSTOM CHARACTERS", ""}
+	if total > 0 {
+		l = append(l, fmt.Sprintf("Downloading %s: %d%% of %s", strings.TrimPrefix(name, "chars/"), got*100/total, size(total)))
+	}
+	if sendTotal > 0 {
+		l = append(l, fmt.Sprintf("Sending yours: %d%% of %s", sent*100/sendTotal, size(sendTotal)))
+	}
+	a.set("lobby", nil, l...)
+}
+
+func size(n int64) string {
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%.0f MB", float64(n)/(1<<20))
+	default:
+		return fmt.Sprintf("%d KB", (n+1023)/1024)
+	}
+}
+
+// commands reads what the game's menus asked for, in order.
+func (a *app) commands(ctx context.Context, dir string) <-chan string {
+	out := make(chan string, 16)
+	go func() {
+		defer close(out)
+		for ctx.Err() == nil {
+			fs, _ := filepath.Glob(filepath.Join(dir, "save", "online", "cmd*.txt"))
+			sort.Strings(fs)
+			for _, f := range fs {
+				b, err := os.ReadFile(f)
+				if err != nil {
+					continue
+				}
+				os.Remove(f)
+				select {
+				case out <- strings.TrimSpace(string(b)):
+				case <-ctx.Done():
+					return
+				}
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+	}()
+	return out
+}
+
+// --- building the two copies ------------------------------------------------
+
+func readCfg(f string) []kv {
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return nil
+	}
+	return parseINI(string(b))
+}
+
+func (a *app) dirOf(which string) string { return filepath.Join(a.home, which) }
+
+func (a *app) settings() string {
+	own := readCfg(filepath.Join(a.dirOf("official"), "save", "config.ini"))
+	if own == nil {
+		own = readCfg(filepath.Join(a.base, "save", "config.ini"))
+	}
+	own = defaultKeys(own)
+	states := setting(own, "Common", "States", "data/functions.zss, data/action.zss, data/demo.zss, data/dizzy.zss, data/guardbreak.zss, data/score.zss, data/system.zss, data/tag.zss, data/training.zss")
+	if !strings.Contains(states, "data/balance.zss") {
+		states += ", data/balance.zss"
+	}
+	// first one wins, so ours go in front
+	shared := []kv{{"Common", "States", states}, {"Config", "WindowTitle", strings.TrimSpace(gameName)}, {"Config", "WindowIcon", "external/icons/game.png"}}
+	ours := map[string]bool{"states": true, "windowtitle": true, "windowicon": true}
+	for _, x := range hostSettings(own) {
+		if !ours[strings.ToLower(x.K)] {
+			shared = append(shared, x)
+		}
+	}
+	return mergeSettings(own, shared)
+}
+
+func (a *app) extras(sel []byte, resume bool) map[string]out {
+	x := map[string]out{
+		a.selPath:                    {data: sel},
+		"data/balance.zss":           {data: balance},
+		"data/title.sff":             {data: titleArt},
+		"font/game-menu.def":         {data: []byte(menuFont)},
+		"font/game-menu.ttf":         {data: menuTTF},
+		"font/game-menu-LICENSE.txt": {data: fontLicense},
+		"external/icons/game.png":    {data: icon},
+		"external/mods/online.lua":   {data: []byte(luaMod)},
+		"save/config.ini":            {data: []byte(a.settings())},
+	}
+	if a.motif != "data/ikemen1/system.def" {
+		x["external/mods/+system.def"] = out{data: []byte("[Title Info]\r\n" + strings.ReplaceAll(menuLines[:strings.Index(menuLines, "menu.itemname.menuoffline")], "\n", "\r\n"))}
+	}
+	return x
+}
+
+func (a *app) loadOfficial() error {
+	dirs := map[string]string{}
+	for _, d := range sharedDirs {
+		dirs[d] = filepath.Join(a.base, d)
+	}
+	m, p, err := scan(dirs, filepath.Join(a.home, "files.json"))
+	if err != nil {
+		return err
+	}
+	a.official, a.offPath = m, p
+	if a.engine, err = hashFile(filepath.Join(a.base, a.exe)); err != nil {
+		return err
+	}
+	if a.scripts, err = a.scriptsHash(); err != nil {
+		return err
+	}
+	a.motif = strings.ToLower(slashes(setting(readCfg(filepath.Join(a.base, "save", "config.ini")), "Config", "Motif", "data/ikemen1/system.def")))
+	v := a.view(m, func(h string) string { return p[h] })
+	a.selPath = selectPath(a.motif, v)
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	h := sha256.New()
+	fmt.Fprintln(h, version, a.engine, a.scripts, a.motif)
+	h.Write(balance)
+	io.WriteString(h, luaMod)
+	for _, k := range keys {
+		fmt.Fprintln(h, k, m[k].H)
+	}
+	a.fp = hex.EncodeToString(h.Sum(nil))
+	sel, _, _ := buildSelect(v.read(a.selPath), "", v)
+	return a.build(a.dirOf("official"), m, func(h string) string { return p[h] }, a.extras([]byte(sel), false))
+}
+
+// --- running it -------------------------------------------------------------
+
+func (a *app) run() error {
+	which := "official"
+	for {
+		dir := a.dirOf(which)
+		od := filepath.Join(dir, "save", "online")
+		os.MkdirAll(od, 0o755)
+		if old, _ := filepath.Glob(filepath.Join(od, "cmd*")); old != nil {
+			for _, f := range old {
+				os.Remove(f)
+			}
+		}
+		a.mu.Lock()
+		a.dir, a.next = dir, ""
+		if a.st == nil || which == "official" {
+			why := a.lines
+			a.st, a.lines = map[string]string{"mode": "idle", "id": "0"}, nil
+			if len(why) > 0 { // came back from custom characters: say why
+				a.st, a.lines = map[string]string{"mode": "over", "id": "0", "resume": "1"}, why
+			}
+		} else {
+			a.st["resume"] = "1"
+			if a.st["mode"] == "restart" {
+				a.st["mode"] = "lobby"
+			}
+		}
+		a.flush()
+		a.mu.Unlock()
+		c := exec.Command(filepath.Join(dir, filepath.FromSlash(a.exe)))
+		c.Dir = dir
+		if err := c.Start(); err != nil {
+			return fmt.Errorf("the game didn't start: %w", err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		go a.serve(a.commands(ctx, dir))
+		err := c.Wait()
+		cancel()
+		a.mu.Lock()
+		n := a.next
+		a.mu.Unlock()
+		if n == "" {
+			a.endRoom()
+			time.Sleep(300 * time.Millisecond)
+			if err != nil {
+				return fmt.Errorf("the game closed with an error. Details are in %s", filepath.Join(dir, "save", "logs"))
+			}
+			return nil
+		}
+		which = n
+	}
+}
+
+func (a *app) swap(which string, why ...string) {
+	a.mu.Lock()
+	a.next = which
+	a.mu.Unlock()
+	a.set("restart", nil, why...)
+}
+
+func main() {
+	self, _ := os.Executable()
+	base := flag.String("dir", filepath.Dir(self), "folder with Ikemen_GO.exe")
+	exe := flag.String("exe", "Ikemen_GO.exe", "engine program")
+	board := flag.String("board", "https://ntfy.sh", "meeting service")
+	stunList := flag.String("stun", "stun:stun.l.google.com:19302,stun:stun.cloudflare.com:3478", "address servers")
+	export := flag.String("export", "", "write the game's own files here for the Android build, then stop")
+	flag.Parse()
+	dir, _ := filepath.Abs(*base)
+	if *export != "" {
+		if err := exportMobile(dir, *export); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	title := strings.TrimSpace(gameName)
+	if _, err := os.Stat(filepath.Join(dir, *exe)); err != nil {
+		message(title, "I can't find "+*exe+" next to this program.\n\nPut this file inside the game folder (extract the zip first), then open it again.")
+		os.Exit(1)
+	}
+	home := filepath.Join(dir, "online_play")
+	a := &app{base: dir, home: home, cache: filepath.Join(home, "downloads"), exe: *exe, board: strings.TrimRight(*board, "/")}
+	if *stunList != "none" {
+		a.stuns = strings.Split(*stunList, ",")
+	}
+	for _, d := range []string{a.cache, filepath.Join(dir, "my_characters"), filepath.Join(dir, "my_stages")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			message(title, "I can't write in this folder:\n"+err.Error())
+			os.Exit(1)
+		}
+	}
+	a.loadProfile()
+	err := a.loadOfficial()
+	if err == nil {
+		err = a.run()
+	}
+	if err != nil {
+		message(title, err.Error())
+		os.Exit(1)
+	}
+}
+
+func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
+
+// Player 1: WASD to move, U I O / J K L to attack, P and Q for the two extra
+// buttons. Player 2 on the same keyboard: arrows and the number pad.
+var keys = map[string]string{
+	"Keys_P1": "up=w down=s left=a right=d x=u y=i z=o a=j b=k c=l d=p w=q start=RETURN",
+	"Keys_P2": "up=UP down=DOWN left=LEFT right=RIGHT x=KP_4 y=KP_5 z=KP_6 a=KP_1 b=KP_2 c=KP_3 d=KP_7 w=KP_9 start=KP_ENTER",
+}
+
+// defaultKeys swaps in our controls unless the player picked their own.
+func defaultKeys(cfg []kv) []kv {
+	k := func(b string) string { return setting(cfg, "Keys_P1", b, "") }
+	stock := k("up") == "UP" && k("left") == "LEFT" && k("a") == "z" && k("b") == "x" && k("x") == "a"
+	if k("up")+k("down")+k("left")+k("right")+k("a")+k("b")+k("c")+k("x")+k("y")+k("z") != "" && !stock {
+		return cfg
+	}
+	var o []kv
+	for _, x := range cfg {
+		if keys[x.S] == "" || !strings.Contains(" "+keys[x.S], " "+x.K+"=") {
+			o = append(o, x)
+		}
+	}
+	for _, s := range []string{"Keys_P1", "Keys_P2"} {
+		for _, p := range strings.Fields(keys[s]) {
+			b, v, _ := strings.Cut(p, "=")
+			o = append(o, kv{s, b, v})
+		}
+	}
+	return o
+}
