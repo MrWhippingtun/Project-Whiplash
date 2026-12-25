@@ -36,6 +36,13 @@ main.t_itemname.omods = function(t, i)
 		table.insert(out, s.note ~= nil and s.note ~= '' and s.note or 'ENTER = add or remove      ESC = back')
 		online.draw(out)
 		local m = motif[main.group].menu
+		local line, press = ui.line(#out)
+		local clicked = false
+		if line ~= nil and line > 2 and line <= #out - 2 then
+			local new = math.min(first + line - 3, extra)
+			if new ~= cur then sndPlay(motif.Snd, motif[main.group].cursor.move.snd[1], motif[main.group].cursor.move.snd[2]) end
+			cur, clicked = new, press
+		end
 		if esc() or getInput(-1, m.cancel.key) then
 			esc(false)
 			online.send('ok')
@@ -47,7 +54,7 @@ main.t_itemname.omods = function(t, i)
 		elseif getInput(-1, m.previous.key) then
 			cur = (cur - 2) % extra + 1
 			sndPlay(motif.Snd, motif[main.group].cursor.move.snd[1], motif[main.group].cursor.move.snd[2])
-		elseif getInput(-1, m.done.key) then
+		elseif clicked or getInput(-1, m.done.key) then
 			resetKey()
 			if cur == extra then
 				online.send('mods folder')

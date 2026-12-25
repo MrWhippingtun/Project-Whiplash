@@ -56,6 +56,11 @@ jobs:
           tag="v$(cat VERSION)"
           gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --title "WHIPLASH $(cat VERSION)" --notes "PC: download WHIPLASH-PC.zip, extract it, open WHIPLASH.exe. Android is an early offline test, if it is listed."
           gh release upload "$tag" WHIPLASH-PC.zip WHIPLASH.exe --clobber
+          # last, so players are never sent to a file that isn't there yet
+          printf '{"version":"%s","exe":{"p":"https://github.com/%s/releases/download/%s/WHIPLASH.exe","s":%s,"h":"%s"}}' \
+            "$(cat VERSION)" "$GITHUB_REPOSITORY" "$tag" "$(stat -c %s WHIPLASH.exe)" "$(sha256sum WHIPLASH.exe | cut -d' ' -f1)" > update.json
+          cat update.json
+          gh release upload "$tag" update.json --clobber
 
   android:
     needs: pc

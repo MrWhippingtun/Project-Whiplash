@@ -165,6 +165,7 @@ function online.session(cmd)
 	local before = s0.id
 	if cmd then send(cmd) end
 	local t0, done, tick, s = os.time(), {}, 0, s0
+	local hot
 	resetKey()
 	while true do
 		tick = tick + 1
@@ -189,19 +190,27 @@ function online.session(cmd)
 			resetKey()
 			while #s.lines > 0 do
 				draw(l)
-				if os.time() - t1 >= 2 and (esc() or (ui and ui.padB()) or getInput(-1, motif[main.group].menu.done.key)) then break end
+				local _, press = ui.line(#l)
+				if os.time() - t1 >= 2 and (press or esc() or (ui and ui.padB()) or getInput(-1, motif[main.group].menu.done.key)) then break end
 			end
 			esc(false)
 			resetKey()
 			send('ok')
 			return
 		else
-			draw(fresh and #s.lines > 0 and s.lines or {'One moment...'})
-			if esc() or (ui and ui.padB()) then
+			local shown = {}
+			for _, v in ipairs(fresh and #s.lines > 0 and s.lines or {'One moment...'}) do table.insert(shown, v) end
+			-- the "ready" and "leave" lines work as buttons for the mouse
+			local over, press = ui.line(#shown)
+			if over ~= nil then hot = over end
+			local what = hot and shown[hot] and (shown[hot]:match('^ESC') or shown[hot]:match('^Press ENTER'))
+			if what then shown[hot] = '> ' .. shown[hot] end
+			draw(shown)
+			if esc() or ui.padB() or (press and what == 'ESC') then
 				esc(false)
 				send('leave')
 				before, cmd, t0 = s.id, 'leave', os.time()
-			elseif getInput(-1, motif[main.group].menu.done.key) then
+			elseif getInput(-1, motif[main.group].menu.done.key) or (press and what == 'Press ENTER') then
 				send('ready')
 				sndPlay(motif.Snd, motif[main.group].cursor.move.snd[1], motif[main.group].cursor.move.snd[2])
 				resetKey()

@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-const version = "0.2"
+const version = "0.3.0"
 
 //go:embed online.lua
 var luaMod string
@@ -408,6 +408,7 @@ func main() {
 	stunList := flag.String("stun", "stun:stun.l.google.com:19302,stun:stun.cloudflare.com:3478", "address servers")
 	export := flag.String("export", "", "write the game's own files here for the Android build, then stop")
 	modIndex := flag.String("mods", modIndexURL, "mod list")
+	updates := flag.String("update", updateURL, "update list, or none")
 	flag.Parse()
 	dir, _ := filepath.Abs(*base)
 	if *export != "" {
@@ -431,6 +432,25 @@ func main() {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			message(title, "I can't write in this folder:\n"+err.Error())
 			os.Exit(1)
+		}
+	}
+	os.Remove(self + ".old")
+	if *updates != "none" && os.Getenv("WHIPLASH_UPDATED") == "" {
+		trust := modURL
+		if *updates != updateURL { // tests use a local server
+			trust = func(s string) bool { return strings.HasPrefix(s, (*updates)[:strings.LastIndex(*updates, "/")+1]) }
+		}
+		again, err := a.runUpdate(*updates, self, trust, func() {
+			go message(title, "A new version is downloading.\n\n"+title+" opens by itself when it's ready.")
+		})
+		if err != nil {
+			os.WriteFile(filepath.Join(home, "update_error.txt"), []byte(err.Error()+"\n"), 0o644)
+		} else if again {
+			c := exec.Command(self, os.Args[1:]...)
+			c.Dir, c.Env = dir, append(os.Environ(), "WHIPLASH_UPDATED=1")
+			if c.Start() == nil {
+				return
+			}
 		}
 	}
 	hideFiles(dir, *exe)

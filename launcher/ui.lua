@@ -97,7 +97,18 @@ function refresh(...)
 	realRefresh(...)
 	poll()
 end
-function ui.padB() return padEdge end
+function ui.padB() return padEdge or back end -- B on a pad, or right click
+-- For the text screens (rooms, mods, friends, account): the line under the
+-- mouse when it moved or clicked, and whether it was a click. n = lines shown.
+function ui.line(n)
+	if not (moved or click) or mx < 70 or mx > 1000 then return nil, false end
+	local step = 28 * math.min(1, 12 / math.max(1, n))
+	local row = math.floor((my - 330 + step * 0.85) / step) + 1
+	if row < 1 or row > n then return nil, false end
+	local press = click
+	moved, click = false, false -- used up, so it can't also press something on the next screen
+	return row, press
+end
 
 -- which of the engine's key lists is being asked about
 local function kind(keys)
@@ -121,7 +132,11 @@ function getInput(players, ...)
 	for _, keys in ipairs({...}) do
 		local k = kind(keys)
 		if k == 'cancel' and (padEdge or back) then return true end
-		if not netPlay() and click and (k == 'pick' or (k == 'done' and overRow)) then return true end
+		if not netPlay() and click and k == 'pick' then return true end
+		if not netPlay() and click and k == 'done' and overRow then
+			moved, click = false, false -- one click, one press
+			return true
+		end
 		-- the pad's B is also an attack button, which menus would take as "confirm"
 		if not (k == 'done' and padHeld) then table.insert(rest, keys) end
 	end

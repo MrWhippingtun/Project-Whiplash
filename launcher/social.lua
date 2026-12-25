@@ -52,9 +52,21 @@ local function screen(build, every, poll)
 		local head, rows = build()
 		table.insert(rows, {'BACK', function() return true end})
 		at = math.max(1, math.min(at, #rows))
+		-- mouse: which row is it on?
+		local top, clicked = math.max(1, at - 7), false
+		local n = #head + 1 + math.min(#rows - top + 1, 10)
+		local line, press = ui.line(n)
+		if line ~= nil and line > #head + 1 then
+			local new = top + line - #head - 2
+			if new ~= at then sndPlay(motif.Snd, m.cursor.move.snd[1], m.cursor.move.snd[2]) end
+			at, clicked = math.min(new, #rows), press
+		end
 		if esc() then
 			esc(false)
 			break
+		elseif clicked then
+			resetKey()
+			if rows[at][2]() then break end
 		elseif getInput(-1, m.menu.next.key) then
 			at = at % #rows + 1
 			resetKey()
@@ -68,7 +80,7 @@ local function screen(build, every, poll)
 		local l = {}
 		for _, v in ipairs(head) do table.insert(l, v) end
 		table.insert(l, '')
-		local first = math.max(1, at - 7)
+		local first = clicked and top or math.max(1, line ~= nil and top or at - 7)
 		for i = first, math.min(#rows, first + 9) do
 			table.insert(l, (i == at and '> ' or '   ') .. rows[i][1])
 		end

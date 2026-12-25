@@ -3,6 +3,9 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -329,5 +332,43 @@ func TestChat(t *testing.T) {
 	a.chatIn("A#1", "flood")
 	if b, _ := os.ReadFile(filepath.Join(a.dir, "save", "online", "chat.txt")); string(b) != "id=1\nA#1: hi\nend\n" {
 		t.Errorf("%q", b)
+	}
+}
+
+func TestUpdate(t *testing.T) {
+	v, _ := os.ReadFile("../VERSION")
+	if strings.TrimSpace(string(v)) != version {
+		t.Fatal("VERSION and main.go disagree, so players would not get the update")
+	}
+	srv, dir := t.TempDir(), t.TempDir()
+	h := httptest.NewServer(http.FileServer(http.Dir(srv)))
+	defer h.Close()
+	trust := func(s string) bool { return strings.HasPrefix(s, h.URL+"/") }
+	self := filepath.Join(dir, "W.exe")
+	os.WriteFile(self, []byte("old program"), 0o755)
+	os.WriteFile(srv+"/W.exe", []byte("new program"), 0o755)
+	good, _ := hashFile(srv + "/W.exe")
+	a := &app{base: dir, home: dir}
+	try := func(v, url, hash string) (bool, error, string) {
+		b, _ := json.Marshal(update{v, remote{url, 11, hash}})
+		os.WriteFile(srv+"/update.json", b, 0o644)
+		again, err := a.runUpdate(h.URL+"/update.json", self, trust, func() {})
+		now, _ := os.ReadFile(self)
+		return again, err, string(now)
+	}
+	if again, err, now := try("99.0", h.URL+"/W.exe", h1); err == nil || again || now != "old program" {
+		t.Fatal("wrong hash accepted")
+	}
+	if again, err, now := try("99.0", "https://evil.example/W.exe", good); err == nil || again || now != "old program" {
+		t.Fatal("other site accepted")
+	}
+	if again, err, now := try("0.0.1", h.URL+"/W.exe", good); err != nil || again || now != "old program" {
+		t.Fatal("went back to an older version", err)
+	}
+	if again, err, now := try("99.0", h.URL+"/W.exe", good); err != nil || !again || now != "new program" {
+		t.Fatal("update", again, err)
+	}
+	if again, err, _ := try("99.0", h.URL+"/W.exe", good); err != nil || again {
+		t.Fatal("updated twice", err)
 	}
 }
