@@ -514,6 +514,9 @@ func restyle(in []string) []byte {
 		if skip {
 			continue
 		}
+		if sec == "[demo mode]" && strings.HasPrefix(strings.ReplaceAll(t, " ", ""), "enabled=") {
+			l = "enabled = 0" // no surprise fights while someone reads the menu
+		}
 		if m := looks[sec]; m != nil {
 			k, _, _ := strings.Cut(t, "=")
 			k = strings.TrimSpace(k)

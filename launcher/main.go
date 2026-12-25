@@ -67,6 +67,7 @@ type app struct {
 	fp       string
 	me       profile
 	room     *room
+	locked   string // characters only one of the two players has
 	mods     []mod
 	modIndex string
 	solo     bool   // the custom copy holds only our own characters, offline

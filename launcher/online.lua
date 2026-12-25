@@ -74,6 +74,8 @@ local function playMatch(s)
 	local host = s.role == 'host'
 	local t0 = os.time()
 	online.winner, online.played, online.single = -1, false, s.single == '1'
+	online.locked = {}
+	for n in (s.locked or ''):gmatch('[^|]+') do table.insert(online.locked, n) end
 	local tagMin, tagMax = gameOption('Options.Tag.Min'), gameOption('Options.Tag.Max')
 	if s.kind == 'tag' then
 		modifyGameOption('Options.Tag.Min', 2)
@@ -144,6 +146,7 @@ local function playMatch(s)
 	exitReplay()
 	getSessionWarning()
 	online.single = false
+	online.locked = {}
 	modifyGameOption('Options.Tag.Min', tagMin)
 	modifyGameOption('Options.Tag.Max', tagMax)
 	esc(false)
@@ -228,6 +231,39 @@ main.t_itemname.oname = function(t, i)
 	if c ~= '' then send('name ' .. c:gsub('[\r\n]', '')) end
 	return nil
 end
+
+-- Characters only one of the two players has: grey boxes nobody can pick.
+online.locked = {}
+local lockRect = rectNew()
+rectSetColor(lockRect, 96, 96, 104)
+rectSetAlpha(lockRect, 200, 56)
+rectSetLayerno(lockRect, 2)
+rectSetLocalcoord(lockRect, 1280, 720)
+hook.add('start.f_selectScreen', 'locked', function()
+	if #online.locked == 0 then return end
+	local si, n = motif.select_info, 0
+	local w, h = si.cell.size[1], si.cell.size[2]
+	local txt = motif.title_info.textinput.TextSpriteData
+	for row = 1, si.rows do
+		for col = 1, si.columns do
+			local c = start.f_selGrid((row - 1) * si.columns + col)
+			if (c == nil or c.char == nil) and n < #online.locked then
+				n = n + 1
+				local g = start.t_grid[row][col]
+				local x, y = si.pos[1] + g.x, si.pos[2] + g.y
+				rectSetWindow(lockRect, x, y, x + w, y + h)
+				rectUpdate(lockRect)
+				rectDraw(lockRect)
+				textImgReset(txt)
+				textImgSetLayerno(txt, 2)
+				textImgSetPos(txt, x + 5, y + h / 2)
+				textImgSetScale(txt, w / 170, w / 170)
+				textImgSetText(txt, online.locked[n]:sub(1, 11) .. '\\nLOCKED')
+				textImgDraw(txt)
+			end
+		end
+	end
+end)
 
 -- Continue a session after the launcher swapped the character set.
 local first = true

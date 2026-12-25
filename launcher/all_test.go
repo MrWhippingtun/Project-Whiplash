@@ -301,3 +301,14 @@ func TestMediaRelay(t *testing.T) {
 		}
 	}
 }
+
+func TestShared(t *testing.T) {
+	a := &app{official: mk(h1, "chars/kfm/kfm.def")}
+	host := mk(h2, "chars/mod_ryu/ryu/ryu.def", "chars/mod_ryu/ryu/ryu.sff", "chars/ken/ken.def", "chars/kfm/kfm.def")
+	guest := mk(h2, "chars/ryu/ryu.def", "chars/ryu/ryu.sff", "chars/guile/guile.def")
+	guest["chars/ken/ken.def"] = entry{"chars/ken/ken.def", 5, h1} // same name, different version
+	p, both, locked := a.sharedPlan(host, guest)
+	if both != 1 || strings.Join(locked, ",") != "guile,ken" || len(p) != 3 || p["chars/mod_ryu/ryu/ryu.def"].H != h2 || p["chars/kfm/kfm.def"].H != h1 {
+		t.Error(both, locked, p)
+	}
+}

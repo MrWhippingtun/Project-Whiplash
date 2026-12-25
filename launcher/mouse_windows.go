@@ -9,17 +9,17 @@ import (
 const mouseEvery = 16 * time.Millisecond
 
 var (
-	user32        = syscall.NewLazyDLL("user32.dll")
-	foreground    = user32.NewProc("GetForegroundWindow")
-	windowProcess = user32.NewProc("GetWindowThreadProcessId")
-	clientRect    = user32.NewProc("GetClientRect")
-	cursorPos     = user32.NewProc("GetCursorPos")
-	toClient      = user32.NewProc("ScreenToClient")
-	keyState      = user32.NewProc("GetAsyncKeyState")
-	metrics       = user32.NewProc("GetSystemMetrics")
+	mouse32       = syscall.NewLazyDLL("user32.dll")
+	foreground    = mouse32.NewProc("GetForegroundWindow")
+	windowProcess = mouse32.NewProc("GetWindowThreadProcessId")
+	clientRect    = mouse32.NewProc("GetClientRect")
+	cursorPos     = mouse32.NewProc("GetCursorPos")
+	toClient      = mouse32.NewProc("ScreenToClient")
+	keyState      = mouse32.NewProc("GetAsyncKeyState")
+	metrics       = mouse32.NewProc("GetSystemMetrics")
 )
 
-func init() { user32.NewProc("SetProcessDPIAware").Call() }
+func init() { mouse32.NewProc("SetProcessDPIAware").Call() }
 
 func readMouse(pid int) (mouse, bool) {
 	win, _, _ := foreground.Call()

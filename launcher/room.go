@@ -118,6 +118,7 @@ func (a *app) serve(cmds <-chan string) {
 
 // startRoom leaves any room and opens or joins another.
 func (a *app) startRoom(mode, code string, onCode func(string)) {
+	a.locked = ""
 	a.endRoom()
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &room{a: a, mode: mode, ctx: ctx, cancel: cancel, in: make(chan msg, 64), onCode: onCode}
@@ -340,6 +341,9 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 		default:
 			l = append(l, "Press ENTER or START when you're ready.")
 		}
+		if r.a.locked != "" {
+			l = append(l, "", "Locked (you don't both have it):  "+strings.ReplaceAll(r.a.locked, "|", ", "))
+		}
 		if r.mode == "koth" {
 			for i, m := range line {
 				t := fmt.Sprintf("%d. %s", i+1, m.name)
@@ -460,6 +464,17 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 				}
 				r.a.swap("custom")
 				r.a.waitSwap(r.ctx)
+			} else if r.mode == "friend" || r.mode == "tag" {
+				r.say(titles[r.mode], "", m.name+" joined!", "Checking characters...")
+				both, err := r.a.prepareShared(m.p, true)
+				if err != nil {
+					m.p.kill()
+					return err
+				}
+				if both {
+					r.a.swap("custom")
+					r.a.waitSwap(r.ctx)
+				}
 			}
 			line = append(line, m)
 			news = m.name + " joined."
@@ -551,7 +566,7 @@ func (r *room) localPlay(m msg) {
 	if m.Role == "host" {
 		role = "host"
 	}
-	r.a.set("play", map[string]string{"role": role, "n": fmt.Sprint(m.N), "vs": showVs(m.Vs), "single": single, "kind": m.Mode, "delay": fmt.Sprint(max(0, min(6, m.Delay)))})
+	r.a.set("play", map[string]string{"role": role, "n": fmt.Sprint(m.N), "vs": showVs(m.Vs), "single": single, "kind": m.Mode, "locked": r.a.locked, "delay": fmt.Sprint(max(0, min(6, m.Delay)))})
 }
 
 func (r *room) join(code string) error {
@@ -585,7 +600,17 @@ func (r *room) join(code string) error {
 		}
 		r.a.swap("custom")
 		r.a.waitSwap(r.ctx)
+	} else if r.mode != "koth" {
+		both, err := r.a.prepareShared(p, false)
+		if err != nil {
+			return err
+		}
+		if both {
+			r.a.swap("custom")
+			r.a.waitSwap(r.ctx)
+		}
 	}
+
 	owner := &member{p: p, name: h.Name, rating: h.Rating}
 	all := make(chan msg, 64)
 	go pump(r.ctx, owner, all)
