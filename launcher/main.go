@@ -350,6 +350,7 @@ func (a *app) run() error {
 		if err := c.Start(); err != nil {
 			return fmt.Errorf("the game didn't start: %w", err)
 		}
+		boost(c.Process.Pid)
 		ctx, cancel := context.WithCancel(context.Background())
 		go a.serve(a.commands(ctx, dir))
 		if p := a.pending; p != "" {
@@ -384,6 +385,7 @@ func (a *app) swap(which string, why ...string) {
 }
 
 func main() {
+	boost(0)
 	self, _ := os.Executable()
 	base := flag.String("dir", filepath.Dir(self), "folder with Ikemen_GO.exe")
 	exe := flag.String("exe", "Ikemen_GO.exe", "engine program")
@@ -416,6 +418,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	hideFiles(dir, *exe)
 	a.loadProfile()
 	a.loadAccount()
 	err := a.loadOfficial()

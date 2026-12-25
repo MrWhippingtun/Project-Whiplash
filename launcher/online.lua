@@ -79,6 +79,9 @@ local function playMatch(s)
 		modifyGameOption('Options.Tag.Min', 2)
 		modifyGameOption('Options.Tag.Max', 2)
 	end
+	-- The engine gives the guest the host's value when the match syncs.
+	local delay = tonumber(s.delay)
+	if delay and delay >= 1 then modifyGameOption('Netplay.Rollback.FrameDelay', delay) end
 	enterNetPlay(host and '' or '127.0.0.1')
 	local tick = 0
 	while not connected() do
@@ -110,7 +113,7 @@ local function playMatch(s)
 		do
 			main.f_default()
 			local f = main.t_itemname.netplayversus({{itemname = 'netplayversus'}}, 1)
-			for side = 1, online.single and 2 or 0 do
+			for side = 1, 2 do -- online is one on one; team modes are offline
 				main.teamMenu[side].simul = false
 				main.teamMenu[side].tag = false
 				main.teamMenu[side].turns = false

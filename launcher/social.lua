@@ -38,21 +38,7 @@ local function social()
 	return s
 end
 
-local function draw(lines)
-	local m = motif[main.group]
-	clearColor(motif[main.background].bgclearcolor[1], motif[main.background].bgclearcolor[2], motif[main.background].bgclearcolor[3])
-	bgDraw(motif[main.background].BGDef, 0)
-	bgDraw(motif[main.background].BGDef, 1)
-	rectDraw(m.textinput.overlay.RectData)
-	local t = m.textinput.TextSpriteData
-	textImgReset(t)
-	textImgSetPos(t, 90, 200)
-	textImgSetScale(t, 0.7, 0.7)
-	textImgSetText(t, table.concat(lines, '\\n'))
-	textImgDraw(t)
-	main.f_preloadTick(1)
-	refresh()
-end
+local draw = online.draw
 
 -- A list with a cursor. build() returns title lines and {label, function}
 -- rows; a function returning true closes the screen.

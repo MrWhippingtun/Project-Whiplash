@@ -20,7 +20,8 @@ import (
 type peer struct {
 	pc        *webrtc.PeerConnection
 	ctl, game *stream
-	udp       *webrtc.DataChannel
+	udp       *webrtc.DataChannel // fallback for the media path
+	media     media
 	dead      chan struct{}
 	deadOnce  sync.Once
 	rtt       atomic.Int64 // microseconds
@@ -56,7 +57,11 @@ func newPeer(stun []string) (*peer, chan error, error) {
 		se.LoggerFactory = logging.NewDefaultLoggerFactory()
 	}
 	se.SetSCTPMaxReceiveBufferSize(8 << 20)
-	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(se)).NewPeerConnection(cfg)
+	api, err := mediaAPI(se)
+	if err != nil {
+		return nil, nil, err
+	}
+	pc, err := api.NewPeerConnection(cfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -86,28 +91,11 @@ func newPeer(stun []string) (*peer, chan error, error) {
 	c.OnOpen(open)
 	g.OnOpen(open)
 	u.OnOpen(open)
-	u.OnMessage(func(m webrtc.DataChannelMessage) {
-		if len(m.Data) < 1 {
-			return
-		}
-		switch m.Data[0] {
-		case 0:
-			if f := p.onUDP.Load(); f != nil {
-				(*f)(m.Data[1:])
-			}
-		case 1: // ping
-			b := append([]byte{2}, m.Data[1:]...)
-			u.Send(b)
-		case 2:
-			if len(m.Data) == 9 {
-				var t int64
-				for _, x := range m.Data[1:] {
-					t = t<<8 | int64(x)
-				}
-				p.rtt.Store((time.Now().UnixNano() - t) / 1000)
-			}
-		}
-	})
+	u.OnMessage(func(m webrtc.DataChannelMessage) { p.receive(m.Data) })
+	if err := p.addMedia(); err != nil {
+		pc.Close()
+		return nil, nil, err
+	}
 	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
 		if s == webrtc.PeerConnectionStateFailed || s == webrtc.PeerConnectionStateClosed {
 			select {
@@ -121,7 +109,7 @@ func newPeer(stun []string) (*peer, chan error, error) {
 }
 
 func (p *peer) pinger() {
-	t := time.NewTicker(time.Second)
+	t := time.NewTicker(250 * time.Millisecond)
 	defer t.Stop()
 	for {
 		n := time.Now().UnixNano()
@@ -129,7 +117,10 @@ func (p *peer) pinger() {
 		for i := 7; i >= 0; i-- {
 			b = append(b, byte(n>>(8*i)))
 		}
-		p.udp.Send(b)
+		p.send(b)
+		if !p.media.heard.Load() {
+			p.fast(b) // lets the other side know media gets through
+		}
 		select {
 		case <-p.dead:
 			return
@@ -323,7 +314,7 @@ func (p *peer) route() {
 func relay(a, b *peer) func() {
 	join := func(x, y *peer) {
 		h := func(f frame) { y.game.send(f.kind, f.data) }
-		u := func(d []byte) { y.udp.Send(append([]byte{0}, d...)) }
+		u := func(d []byte) { y.send(append([]byte{0}, d...)) }
 		x.sink.Store(&h)
 		x.onUDP.Store(&u)
 	}
