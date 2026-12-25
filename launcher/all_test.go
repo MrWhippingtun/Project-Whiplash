@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -193,5 +195,48 @@ func TestKeys(t *testing.T) {
 	mine := []kv{{"Keys_P1", "up", "t"}, {"Keys_P1", "a", "z"}}
 	if len(defaultKeys(mine)) != 2 {
 		t.Error("changed the player's own keys")
+	}
+}
+
+func zipOf(files map[string]string) *bytes.Reader {
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for n, c := range files {
+		w, _ := z.Create(n)
+		w.Write([]byte(c))
+	}
+	z.Close()
+	return bytes.NewReader(b.Bytes())
+}
+
+func TestMods(t *testing.T) {
+	good := `{"id":"a","name":"A|b","kind":"character","size":5,"url":"https://github.com/MrWhippingtun/Project-Whiplash/releases/download/mods/a.zip","sha256":"` + h1 + `"}`
+	bad := []string{`"https://evil.com/a.zip"`, `"https://github.com/Other/x/releases/download/a.zip"`, `"http://github.com/MrWhippingtun/Project-Whiplash/releases/download/a"`, `"https://github.com/MrWhippingtun/Project-Whiplash/releases/download/../../../x"`}
+	for _, u := range bad {
+		b := strings.Replace(good, `"https://github.com/MrWhippingtun/Project-Whiplash/releases/download/mods/a.zip"`, u, 1)
+		if m, err := parseMods([]byte("[" + b + "]")); err != nil || len(m) != 0 {
+			t.Error("accepted", u)
+		}
+	}
+	m, err := parseMods([]byte("[" + good + "," + good + "]"))
+	if err != nil || len(m) != 1 || strings.Contains(m[0].Name, "|") {
+		t.Error(m, err)
+	}
+	d := filepath.Join(t.TempDir(), "x")
+	z := zipOf(map[string]string{"ryu/ryu.def": "hi"})
+	if err := unpackMod(z, z.Size(), d, "character"); err != nil {
+		t.Error(err)
+	}
+	if b, _ := os.ReadFile(d + "/ryu/ryu.def"); string(b) != "hi" {
+		t.Error("not unpacked")
+	}
+	for _, n := range []string{"../../evil.def", "a/x.exe", "a/x.lua", "/abs.def", "..\\..\\x.def"} {
+		z := zipOf(map[string]string{n: "x", "ok.def": "y"})
+		if unpackMod(z, z.Size(), d, "character") == nil {
+			t.Error("unpacked", n)
+		}
+	}
+	if b, _ := os.ReadFile(d + "/ryu/ryu.def"); string(b) != "hi" {
+		t.Error("a refused mod damaged the installed one")
 	}
 }

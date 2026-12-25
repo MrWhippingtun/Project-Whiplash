@@ -567,7 +567,7 @@ func menuFor(phone bool) string {
 	}
 	var o []string
 	for _, l := range strings.Split(menuLines, "\n") {
-		if !strings.Contains(l, "menuonline") && !strings.Contains(l, ".oname") {
+		if !strings.Contains(l, "menuonline") && !strings.Contains(l, ".oname") && !strings.Contains(l, "mods =") {
 			o = append(o, l)
 		}
 	}
@@ -579,6 +579,7 @@ menu.itemname.menuonline = PLAY ONLINE
 menu.itemname.menuonline.oranked = RANKED
 menu.itemname.menuonline.okoth = KING OF THE HILL
 menu.itemname.menuonline.ofriend = FRIEND MATCH
+menu.itemname.menuonline.otag = 2V2 TAG TEAM
 menu.itemname.menuonline.ocustom = CUSTOM CHARACTERS
 menu.itemname.menuonline.ojoin = JOIN WITH CODE
 menu.itemname.menuonline.back = BACK
@@ -591,7 +592,9 @@ menu.itemname.menuoffline.training = TRAINING
 menu.itemname.menuoffline.survival = SURVIVAL
 menu.itemname.menuoffline.timeattack = TIME ATTACK
 menu.itemname.menuoffline.watch = WATCH CPU MATCH
+menu.itemname.menuoffline.oplaymods = PLAY WITH MODS
 menu.itemname.menuoffline.back = BACK
+menu.itemname.omods = MODS
 menu.itemname.replay = REPLAYS
 menu.itemname.oname = MY NAME
 menu.itemname.options = SETTINGS

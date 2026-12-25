@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -74,13 +73,21 @@ func (a *app) serve(cmds <-chan string) {
 		a.mu.Lock()
 		r := a.room
 		a.mu.Unlock()
+		if a.modCommand(w) {
+			continue
+		}
 		switch w[0] {
 		case "name":
 			a.mu.Lock()
 			a.me.Name = cleanName(strings.TrimPrefix(c, "name "))
 			a.saveProfile()
 			a.mu.Unlock()
-		case "ranked", "koth", "friend", "custom", "join":
+		case "ranked", "koth", "friend", "custom", "tag", "join":
+			if a.solo { // leave the offline mod copy first, then carry on
+				a.pending = c
+				a.swap("official")
+				continue
+			}
 			a.endRoom()
 			ctx, cancel := context.WithCancel(context.Background())
 			r = &room{a: a, mode: w[0], ctx: ctx, cancel: cancel, in: make(chan msg, 64)}
@@ -194,7 +201,7 @@ func cleanText(s string) string {
 	return s[:min(len(s), 200)]
 }
 
-var titles = map[string]string{"friend": "FRIEND MATCH", "koth": "KING OF THE HILL", "custom": "CUSTOM CHARACTERS", "ranked": "RANKED"}
+var titles = map[string]string{"friend": "FRIEND MATCH", "koth": "KING OF THE HILL", "custom": "CUSTOM CHARACTERS", "ranked": "RANKED", "tag": "2V2 TAG TEAM"}
 
 // pump forwards a peer's lobby messages into ch, and "stop" when it's gone.
 func pump(ctx context.Context, m *member, ch chan msg) {
@@ -521,7 +528,7 @@ func (r *room) localPlay(m msg) {
 	if m.Role == "host" {
 		role = "host"
 	}
-	r.a.set("play", map[string]string{"role": role, "n": fmt.Sprint(m.N), "vs": cleanName(m.Vs), "single": single})
+	r.a.set("play", map[string]string{"role": role, "n": fmt.Sprint(m.N), "vs": cleanName(m.Vs), "single": single, "kind": m.Mode})
 }
 
 func (r *room) join(code string) error {
@@ -786,7 +793,7 @@ const downloadLimit = 1 << 30
 
 // prepareCustom trades my_characters and my_stages and builds the shared copy.
 func (a *app) prepareCustom(p *peer, host bool) error {
-	mine, paths, err := scan(map[string]string{"chars": filepath.Join(a.base, "my_characters"), "stages": filepath.Join(a.base, "my_stages")}, filepath.Join(a.home, "my_files.json"))
+	mine, paths, err := a.scanMine()
 	if err != nil {
 		return err
 	}
@@ -808,6 +815,7 @@ func (a *app) prepareCustom(p *peer, host bool) error {
 	if !host {
 		hm, gm = gm, hm
 	}
+	a.solo = false
 	// our own roster always wins a name clash, then the room owner's
 	plan := merge(asManifest(merge(a.official, hm)), gm)
 	src := func(h string) string {

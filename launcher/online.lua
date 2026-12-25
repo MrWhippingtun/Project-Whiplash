@@ -68,10 +68,17 @@ local function warned()
 	return t ~= nil and t ~= ''
 end
 
+online.send, online.state, online.draw = send, state, draw
+
 local function playMatch(s)
 	local host = s.role == 'host'
 	local t0 = os.time()
 	online.winner, online.played, online.single = -1, false, s.single == '1'
+	local tagMin, tagMax = gameOption('Options.Tag.Min'), gameOption('Options.Tag.Max')
+	if s.kind == 'tag' then
+		modifyGameOption('Options.Tag.Min', 2)
+		modifyGameOption('Options.Tag.Max', 2)
+	end
 	enterNetPlay(host and '' or '127.0.0.1')
 	local tick = 0
 	while not connected() do
@@ -109,6 +116,14 @@ local function playMatch(s)
 				main.teamMenu[side].turns = false
 				main.teamMenu[side].single = true
 			end
+			if s.kind == 'tag' then -- 2v2: each player runs a team of two
+				for side = 1, 2 do
+					main.teamMenu[side].single = false
+					main.teamMenu[side].simul = false
+					main.teamMenu[side].turns = false
+					main.teamMenu[side].tag = true
+				end
+			end
 			f()
 			main.f_default()
 		end
@@ -126,6 +141,8 @@ local function playMatch(s)
 	exitReplay()
 	getSessionWarning()
 	online.single = false
+	modifyGameOption('Options.Tag.Min', tagMin)
+	modifyGameOption('Options.Tag.Max', tagMax)
 	esc(false)
 	send('result ' .. s.n .. ' ' .. r)
 	bgReset(motif[main.background].BGDef)
@@ -188,7 +205,7 @@ local function ask(text, default)
 	return main.f_drawInput(m.textinput.TextSpriteData, text, m, motif[main.background], m.textinput.overlay.RectData, default)
 end
 
-for item, cmd in pairs({oranked = 'ranked', okoth = 'koth', ofriend = 'friend', ocustom = 'custom'}) do
+for item, cmd in pairs({oranked = 'ranked', okoth = 'koth', ofriend = 'friend', ocustom = 'custom', otag = 'tag'}) do
 	main.t_itemname[item] = function(t, i)
 		main.f_waitForPreloads(true)
 		online.session(cmd)
@@ -218,7 +235,7 @@ hook.add('main.menu.loop', 'online', function()
 	if main.menu.submenu.menuoffline ~= nil then
 		for i = #main.menu.items, 1, -1 do
 			local n = main.menu.items[i].itemname
-			if not (n == 'menuonline' or n == 'menuoffline' or n == 'replay' or n == 'oname' or n == 'options' or n == 'exit') then
+			if not (n == 'menuonline' or n == 'menuoffline' or n == 'replay' or n == 'oname' or n == 'omods' or n == 'options' or n == 'exit') then
 				table.remove(main.menu.items, i)
 			end
 		end

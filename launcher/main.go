@@ -26,6 +26,9 @@ const version = "0.1"
 //go:embed online.lua
 var luaMod string
 
+//go:embed mods.lua
+var modsLua string
+
 //go:embed balance.zss
 var balance []byte
 
@@ -64,6 +67,10 @@ type app struct {
 	fp       string
 	me       profile
 	room     *room
+	mods     []mod
+	modIndex string
+	solo     bool   // the custom copy holds only our own characters, offline
+	pending  string // online command to run once the official copy is back
 }
 
 type profile struct {
@@ -132,7 +139,7 @@ func (a *app) set(mode string, kv map[string]string, lines ...string) {
 	for k, v := range kv {
 		a.st[k] = v
 	}
-	if a.dir == a.dirOf("custom") {
+	if a.dir == a.dirOf("custom") && !a.solo {
 		a.st["resume"] = "1" // the game opens straight into the room
 	}
 	a.lines = lines
@@ -243,18 +250,19 @@ func (a *app) settings() string {
 
 func (a *app) extras(sel []byte, resume bool) map[string]out {
 	x := map[string]out{
-		a.selPath:                    {data: sel},
-		"data/balance.zss":           {data: balance},
-		"data/title.sff":             {data: titleArt},
-		"font/game-menu.def":         {data: []byte(fontDef("Oswald SemiBold", "game-menu.ttf", 40))},
-		"font/game-name.def":         {data: []byte(fontDef("Oswald SemiBold", "game-menu.ttf", 36))},
-		"font/game-small.def":        {data: []byte(fontDef("Oswald Medium", "game-small.ttf", 26))},
-		"font/game-small.ttf":        {data: smallTTF},
-		"font/game-menu.ttf":         {data: menuTTF},
-		"font/game-menu-LICENSE.txt": {data: fontLicense},
-		"external/icons/game.png":    {data: icon},
-		"external/mods/online.lua":   {data: []byte(luaMod)},
-		"save/config.ini":            {data: []byte(a.settings())},
+		a.selPath:                       {data: sel},
+		"data/balance.zss":              {data: balance},
+		"data/title.sff":                {data: titleArt},
+		"font/game-menu.def":            {data: []byte(fontDef("Oswald SemiBold", "game-menu.ttf", 40))},
+		"font/game-name.def":            {data: []byte(fontDef("Oswald SemiBold", "game-menu.ttf", 36))},
+		"font/game-small.def":           {data: []byte(fontDef("Oswald Medium", "game-small.ttf", 26))},
+		"font/game-small.ttf":           {data: smallTTF},
+		"font/game-menu.ttf":            {data: menuTTF},
+		"font/game-menu-LICENSE.txt":    {data: fontLicense},
+		"external/icons/game.png":       {data: icon},
+		"external/mods/online_mods.lua": {data: []byte(modsLua)},
+		"external/mods/online.lua":      {data: []byte(luaMod)},
+		"save/config.ini":               {data: []byte(a.settings())},
 	}
 	if a.motif != "data/ikemen1/system.def" {
 		x["external/mods/+system.def"] = out{data: []byte("[Title Info]\r\n" + strings.ReplaceAll(menuLines[:strings.Index(menuLines, "menu.itemname.menuoffline")], "\n", "\r\n"))}
@@ -320,6 +328,12 @@ func (a *app) run() error {
 			if len(why) > 0 { // came back from custom characters: say why
 				a.st, a.lines = map[string]string{"mode": "over", "id": "0", "resume": "1"}, why
 			}
+			if a.pending != "" {
+				a.st, a.lines = map[string]string{"mode": "lobby", "id": "0", "resume": "1"}, []string{"One moment..."}
+			}
+			a.solo = false
+		} else if a.solo {
+			a.st, a.lines = map[string]string{"mode": "idle", "id": "0"}, nil
 		} else {
 			a.st["resume"] = "1"
 			if a.st["mode"] == "restart" {
@@ -335,6 +349,13 @@ func (a *app) run() error {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		go a.serve(a.commands(ctx, dir))
+		if p := a.pending; p != "" {
+			a.pending = ""
+			one := make(chan string, 1)
+			one <- p
+			close(one)
+			go a.serve(one)
+		}
 		err := c.Wait()
 		cancel()
 		a.mu.Lock()
@@ -366,6 +387,7 @@ func main() {
 	board := flag.String("board", "https://ntfy.sh", "meeting service")
 	stunList := flag.String("stun", "stun:stun.l.google.com:19302,stun:stun.cloudflare.com:3478", "address servers")
 	export := flag.String("export", "", "write the game's own files here for the Android build, then stop")
+	modIndex := flag.String("mods", modIndexURL, "mod list")
 	flag.Parse()
 	dir, _ := filepath.Abs(*base)
 	if *export != "" {
@@ -381,7 +403,7 @@ func main() {
 		os.Exit(1)
 	}
 	home := filepath.Join(dir, "online_play")
-	a := &app{base: dir, home: home, cache: filepath.Join(home, "downloads"), exe: *exe, board: strings.TrimRight(*board, "/")}
+	a := &app{base: dir, home: home, cache: filepath.Join(home, "downloads"), exe: *exe, board: strings.TrimRight(*board, "/"), modIndex: *modIndex}
 	if *stunList != "none" {
 		a.stuns = strings.Split(*stunList, ",")
 	}

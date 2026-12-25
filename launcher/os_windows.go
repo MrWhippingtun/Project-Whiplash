@@ -22,3 +22,5 @@ func message(title, s string) {
 }
 
 func exists(f string) bool { _, err := os.Stat(f); return err == nil }
+
+func openFolder(d string) { exec.Command("explorer", d).Start() }
