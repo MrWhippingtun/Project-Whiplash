@@ -84,6 +84,16 @@ local function playMatch(s)
 	-- The engine gives the guest the host's value when the match syncs.
 	local delay = tonumber(s.delay)
 	if delay and delay >= 1 then modifyGameOption('Netplay.Rollback.FrameDelay', delay) end
+	-- The engine refuses to start unless both players have the same of these, so
+	-- online matches always use the standard ones. Yours come back afterwards.
+	local mine = {}
+	for k, v in pairs({['Video.FightAspectWidth'] = -1, ['Video.FightAspectHeight'] = -1, ['Netplay.RollbackNetcode'] = true}) do
+		mine[k] = gameOption(k)
+		modifyGameOption(k, v)
+	end
+	local function restore()
+		for k, v in pairs(mine) do modifyGameOption(k, v) end
+	end
 	enterNetPlay(host and '' or '127.0.0.1')
 	local tick = 0
 	while not connected() do
@@ -92,6 +102,7 @@ local function playMatch(s)
 			local n = state()
 			if n.mode ~= 'play' or n.n ~= s.n or os.time() - t0 > 60 then
 				exitNetPlay()
+				restore()
 				send('result ' .. s.n .. ' nolink')
 				return
 			end
@@ -99,6 +110,7 @@ local function playMatch(s)
 		if esc() or (ui and ui.padB()) then
 			esc(false)
 			exitNetPlay()
+			restore()
 			send('leave')
 			return
 		end
@@ -153,6 +165,7 @@ local function playMatch(s)
 	online.locked = {}
 	modifyGameOption('Options.Tag.Min', tagMin)
 	modifyGameOption('Options.Tag.Max', tagMax)
+	restore()
 	esc(false)
 	send('result ' .. s.n .. ' ' .. r)
 	bgReset(motif[main.background].BGDef)
