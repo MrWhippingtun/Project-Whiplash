@@ -22,8 +22,10 @@ local function put(s, y, r, g, b)
 	local t = motif.title_info.textinput.TextSpriteData
 	textImgReset(t)
 	textImgSetLayerno(t, 2)
-	textImgSetPos(t, 22, y)
-	textImgSetScale(t, 0.62, 0.62)
+	-- old 4:3 stages are drawn in the middle, so start inside their picture
+	local wide = gameWidth() / gameHeight() > 1.5
+	textImgSetPos(t, wide and 22 or 186, y)
+	textImgSetScale(t, 0.85, 0.85)
 	textImgSetColor(t, r, g, b)
 	textImgSetText(t, s)
 	textImgDraw(t)
@@ -73,7 +75,7 @@ hook.add('loop', 'chat', function()
 	end
 	if shown > 0 or open then
 		shown = math.max(0, shown - 1)
-		for i, l in ipairs(lines) do put(l, 690 - (#lines - i + 1) * 24, 255, 255, 255) end
+		for i, l in ipairs(lines) do put(l, 690 - (#lines - i + 1) * 28, 255, 255, 255) end
 	end
 end)
 

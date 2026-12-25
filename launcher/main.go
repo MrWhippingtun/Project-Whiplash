@@ -266,6 +266,8 @@ func (a *app) extras(sel []byte, resume bool) map[string]out {
 		"font/game-name.def":            {data: []byte(fontDef("Oswald SemiBold", "game-menu.ttf", 36))},
 		"font/game-small.def":           {data: []byte(fontDef("Oswald Medium", "game-small.ttf", 26))},
 		"font/game-small.ttf":           {data: smallTTF},
+		"font/game-bar.def":             {data: []byte(fontDef("Oswald Medium", "game-small.ttf", 24))},
+		"font/game-tiny.def":            {data: []byte(fontDef("Oswald Medium", "game-small.ttf", 18))},
 		"font/game-menu.ttf":            {data: menuTTF},
 		"font/game-menu-LICENSE.txt":    {data: fontLicense},
 		"external/icons/game.png":       {data: icon},
@@ -328,6 +330,8 @@ func (a *app) run() error {
 		dir := a.dirOf(which)
 		od := filepath.Join(dir, "save", "online")
 		os.MkdirAll(od, 0o755)
+		os.Remove(filepath.Join(od, "chat.txt"))
+		a.chat = nil
 		if old, _ := filepath.Glob(filepath.Join(od, "cmd*")); old != nil {
 			for _, f := range old {
 				os.Remove(f)

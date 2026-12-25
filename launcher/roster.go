@@ -428,6 +428,9 @@ func selectPath(motif string, v fileView) string {
 // menuEdit gives the stock screenpack a proper game menu. Other screenpacks get
 // the online items added through external/mods/+system.def instead.
 func menuEdit(p string, b []byte) []byte {
+	if p == "data/fight.def" { // health bar lettering in the game's own font
+		return []byte(strings.NewReplacer("ikemen1/fonts/Menu2Small.def", "game-bar.def", "ikemen1/fonts/Pixel.def", "game-tiny.def").Replace(string(b)))
+	}
 	if p != "data/ikemen1/system.def" {
 		return b
 	}
