@@ -13,13 +13,26 @@ Both players need the same version to play online.
 
 ## Controls (PC)
 
-Move with **W A S D**. Punch with **U I O**, kick with **J K L**. **Enter** is Start. Change them in Settings.
+Move with **W A S D**. Punch with **U I O**, kick with **J K L**. **Enter** is Start. **T** opens chat in online matches. Controllers and the mouse work in menus. Change keys in Settings.
 
-## Modes
+## Online
 
-Ranked, King of the Hill, Friend Match, Custom Characters, plus arcade, versus, training, survival and time attack offline.
+Make an account first (ACCOUNT in the menu). There is no password recovery.
 
-For Custom Characters, put your extra characters in `my_characters`. Your friend downloads them when they join.
+- **Ranked**, **King of the Hill** and **Friend Match** use the built-in roster. In Friend Match you can also use a custom character if you both have it.
+- **2v2 Tag Team:** two players, each with a team of two.
+- **Custom Characters:** your friend downloads the characters in your `my_characters` folder when they join.
+
+## Adding a mod to the in-game mod page (project owner)
+
+Upload the mod's zip to a release, then add it to `mods/index.json`:
+
+```json
+[{"id": "red-ninja", "name": "Red Ninja", "author": "You", "kind": "character", "size": 5242880,
+  "url": "https://github.com/MrWhippingtun/Project-Whiplash/releases/download/mods/red-ninja.zip", "sha256": "..."}]
+```
+
+Only add things you made or have permission to share.
 
 ## What's in here
 
