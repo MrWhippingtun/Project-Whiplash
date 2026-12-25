@@ -151,7 +151,7 @@ end
 --;=== character select (never online: both games must see the same inputs) ===
 local realSelect = start.f_selectMenu
 function start.f_selectMenu(side, cmd, player, member, selectState)
-	if side ~= 1 or selectState ~= 0 or not (moved or click) or netPlay() or replay() or not start.c[player] then
+	if side ~= 1 or selectState ~= 0 or not (moved or click) or netPlay() or not start.c[player] then
 		return realSelect(side, cmd, player, member, selectState)
 	end
 	local s, over = motif.select_info, false
