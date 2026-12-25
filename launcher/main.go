@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-const version = "0.4.0"
+const version = "0.4.1"
 
 //go:embed online.lua
 var luaMod string
@@ -78,6 +78,7 @@ type app struct {
 	modIndex string
 	solo     bool            // the custom copy holds only our own characters, offline
 	reload   bool            // look at the added characters again before reopening
+	removed  map[string]bool // starters the player deleted from chars
 	broken   map[string]bool // added things that crashed the game
 	soloHas  string          // what had been added when the game was last opened
 	pending  string          // online command to run once the official copy is back
@@ -302,6 +303,9 @@ func (a *app) loadOfficial() error {
 		}
 	}
 	a.official, a.offPath = m, p
+	if err := a.addStarters(); err != nil {
+		return err
+	}
 	if a.engine, err = hashFile(filepath.Join(a.base, a.exe)); err != nil {
 		return err
 	}

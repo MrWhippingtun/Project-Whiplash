@@ -92,7 +92,7 @@ local function playMatch(s)
 			local n = state()
 			if n.mode ~= 'play' or n.n ~= s.n or os.time() - t0 > 60 then
 				exitNetPlay()
-				send('result ' .. s.n .. ' none')
+				send('result ' .. s.n .. ' nolink')
 				return
 			end
 		end
@@ -143,7 +143,7 @@ local function playMatch(s)
 	elseif online.winner == 0 then
 		r = 'draw'
 	else -- nobody finished: whoever got disconnected on didn't quit
-		r = (not fine and 'none') or (warned() and 'left') or 'quit'
+		r = (not (fine and synced) and 'nosync') or (warned() and 'left') or 'quit'
 	end
 	replayStop()
 	exitNetPlay()

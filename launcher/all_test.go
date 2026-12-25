@@ -146,7 +146,7 @@ func TestOriginalsSafe(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for p, s := range map[string]string{"data/select.def": "[Characters]\na", "save/config.ini": "[Keys_P1]\na = k\n[Options]\nLife = 50", "online_play/official/chars/kfm/kfm.def": "[Files]\ncmd=a\nsprite=b"} {
+	for p, s := range map[string]string{"data/select.def": "[Characters]\na", "save/config.ini": "[Keys_P1]\na = k\n[Options]\nLife = 50", "chars/kfm/kfm.def": "[Files]\ncmd=a\nsprite=b"} {
 		if b, _ := os.ReadFile(filepath.Join(d, p)); string(b) != s {
 			t.Error(p, string(b))
 		}
@@ -404,5 +404,39 @@ func TestAdded(t *testing.T) {
 	}
 	if m, _, _ := a.scanMine(); len(m) != 2 {
 		t.Fatal("broken one still in", m)
+	}
+}
+
+func TestStartersAlwaysThere(t *testing.T) {
+	dir := t.TempDir()
+	a := &app{base: dir, home: filepath.Join(dir, "online_play"), official: manifest{"chars/kfm/kfm.def": {P: "chars/kfm/kfm.def", H: h1}, "data/x": {P: "data/x", H: h1}}, offPath: map[string]string{}}
+	os.MkdirAll(filepath.Join(dir, "chars", "kfm"), 0o755) // the other three were deleted
+	if err := a.addStarters(); err != nil {
+		t.Fatal(err)
+	}
+	for k := range starters {
+		if !strings.HasPrefix(k, "chars/") {
+			continue
+		}
+		n, off := 0, 0
+		for f, e := range a.official {
+			if strings.HasPrefix(f, k+"/") {
+				n++
+				if !exists(a.offPath[e.H]) {
+					t.Fatal("missing file", f)
+				}
+			}
+		}
+		for f := range a.offlineRoster() {
+			if strings.HasPrefix(f, k+"/") {
+				off++
+			}
+		}
+		if n == 0 || (off > 0) != (k == "chars/kfm") {
+			t.Fatal(k, n, off)
+		}
+	}
+	if a.official["chars/kfm/kfm.def"].H == h1 {
+		t.Fatal("a changed starter was used online")
 	}
 }

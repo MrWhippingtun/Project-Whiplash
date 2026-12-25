@@ -277,7 +277,7 @@ func (a *app) buildSolo() error {
 	if err != nil {
 		return err
 	}
-	m := asManifest(merge(a.official, mine))
+	m := asManifest(merge(a.offlineRoster(), mine))
 	src := func(h string) string {
 		if f := paths[h]; f != "" {
 			return f
@@ -286,6 +286,11 @@ func (a *app) buildSolo() error {
 	}
 	v := a.view(m, src)
 	sel, chars, _ := buildSelect(v.read(a.selPath), "", v)
+	if chars == 0 { // nobody left to pick, so bring the starters back
+		m = asManifest(merge(a.official, mine))
+		v = a.view(m, src)
+		sel, chars, _ = buildSelect(v.read(a.selPath), "", v)
+	}
 	gridCells = chars + 1
 	return a.build(a.dirOf("custom"), m, src, a.extras([]byte(sel), true))
 }

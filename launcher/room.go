@@ -434,7 +434,7 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 		w := winner(ra, rb)
 		x, y := a, b
 		a, b, deadline = nil, nil, nil
-		news = "That one didn't count."
+		news = noCount(ra, rb)
 		if w != 0 {
 			win, lose := x, y
 			if w == 2 {
@@ -582,6 +582,22 @@ func winner(a, b string) int {
 		return 2
 	}
 	return 0
+}
+
+// noCount says in plain words why a match has no winner.
+func noCount(a, b string) string {
+	has := func(s string) bool { return a == s || b == s }
+	switch {
+	case has("nolink"):
+		return "The fight couldn't connect. Press ENTER to try again."
+	case has("nosync"):
+		return "The two games lost each other. Press ENTER to try again."
+	case has("draw"):
+		return "It's a draw!"
+	case has("quit"):
+		return "Someone left before the fight ended."
+	}
+	return "No answer from one of the games. Press ENTER to try again."
 }
 
 func (r *room) localPlay(m msg) {
