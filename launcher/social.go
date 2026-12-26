@@ -33,9 +33,6 @@ func (a *app) showSocial(note string) {
 			b.WriteString("friend=" + noTags(x) + "\n")
 		}
 	}
-	if !a.me.Plain {
-		b.WriteString("custom=1\n")
-	}
 	if a.me.Keep {
 		b.WriteString("keep=1\n")
 	}
@@ -64,7 +61,7 @@ func (a *app) social(cmd string) bool {
 		online = true
 	case "friend":
 		online = len(w) == 1
-	case "acct", "friends", "publish", "keep", "full", "fight", "key", "cust", "copy":
+	case "acct", "friends", "publish", "keep", "full", "fight", "key", "copy":
 	default:
 		return false
 	}
@@ -75,6 +72,8 @@ func (a *app) social(cmd string) bool {
 			why = []string{"Sign in first to play online.", "", "Choose ACCOUNT on the main menu."}
 		} else if !a.isOwner() && !a.filesGood() {
 			why = []string{tamperText}
+		} else if !a.hasFighter() {
+			why = []string{"You need a character first.", "", "Put a character's folder into the chars folder,", "or get one from MODS on the main menu.", "Then try again."}
 		}
 		if len(why) > 0 {
 			a.set("over", nil, why...)
@@ -159,10 +158,6 @@ func (a *app) social(cmd string) bool {
 		a.saveProfile()
 	case "fight on", "fight off":
 		a.inFight.Store(arg(1) == "on")
-	case "cust on", "cust off": // the switch on every online match
-		a.me.Plain = arg(1) == "off"
-		a.saveProfile()
-		a.showSocial("")
 	case "full on", "full off": // F5
 		a.me.Full = arg(1)
 		a.saveProfile()

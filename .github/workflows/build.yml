@@ -46,7 +46,8 @@ jobs:
           root="$(dirname "$(find x -name Ikemen_GO.exe | head -1)")"
           mkdir -p out && mv "$root" out/WHIPLASH
           cp WHIPLASH.exe LICENSE-ikemen-go.txt LICENSE-stock-art.txt out/WHIPLASH/
-          rm -rf out/WHIPLASH/chars/kfm out/WHIPLASH/chars/kfm_zaxis out/WHIPLASH/chars/kfm_zss
+          rm -rf out/WHIPLASH/chars && mkdir out/WHIPLASH/chars
+          printf 'Put your characters in this folder, one folder each.\r\nWHIPLASH has no built-in fighters, so you need at least one to play.\r\n' > out/WHIPLASH/chars/readme.txt
           (cd out && zip -qr ../WHIPLASH-PC.zip WHIPLASH)
           ls -la WHIPLASH-PC.zip WHIPLASH.exe
       - name: Publish
@@ -54,7 +55,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v$(cat VERSION)"
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --title "WHIPLASH $(cat VERSION)" --notes "PC: download WHIPLASH-PC.zip, extract it, open WHIPLASH.exe. Android is an early offline test, if it is listed."
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --title "WHIPLASH $(cat VERSION)" --notes "PC: download WHIPLASH-PC.zip, extract it, open WHIPLASH.exe. You need to add your own characters to play: put them in the chars folder."
           gh release upload "$tag" WHIPLASH-PC.zip WHIPLASH.exe --clobber
           # last, so players are never sent to a file that isn't there yet
           printf '{"version":"%s","exe":{"p":"https://github.com/%s/releases/download/%s/WHIPLASH.exe","s":%s,"h":"%s"}}' \
@@ -62,7 +63,9 @@ jobs:
           cat update.json
           gh release upload "$tag" update.json --clobber
 
+  # Off: the phone version has no way to add characters, and there are no built-in ones.
   android:
+    if: false
     needs: pc
     runs-on: ubuntu-22.04
     timeout-minutes: 120

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -44,7 +45,6 @@ type msg struct {
 	Stage   string `json:",omitempty"`
 	ID2     string `json:",omitempty"` // second fighter in 2v2
 	Pal2    int    `json:",omitempty"`
-	Custom  bool   `json:",omitempty"` // wants custom characters
 	Duel    [2]pick
 	Bots    [2]string // the computer's team
 	private *member
@@ -56,7 +56,10 @@ type member struct {
 	rating int
 	ready  bool
 	streak int
-	custom bool
+	// King of the Hill, on the room owner's side:
+	bridge atomic.Pointer[peer] // what this member sends goes straight to the one they fight
+	mute   atomic.Bool          // not setting up a fight, so drop file traffic
+	busy   bool                 // told to stop setting up; not ready for the next one yet
 }
 
 type room struct {
@@ -70,7 +73,7 @@ type room struct {
 	roster []*fighter        // everything either player can pick
 	paths  map[string]string // our own added files by hash
 	warm   bool              // a big download: a practice fight is on
-	custom bool              // both want custom characters
+	later  []msg             // from others in the room while we were picking
 	duel   map[string]string // the fight being loaded or played
 	onCode func(string)      // told the room code once it is open
 }
@@ -100,11 +103,6 @@ func (a *app) serve(cmds <-chan string) {
 		}
 		switch w[0] {
 		case "ranked", "quick", "koth", "friend", "custom", "tag", "tagq", "bots", "botsq", "join":
-			if a.solo && w[0] == "koth" { // leave the offline mod copy first, then carry on
-				a.pending = c
-				a.swap("official")
-				continue
-			}
 			code := ""
 			if w[0] == "join" {
 				code = strings.TrimSpace(strings.TrimPrefix(c, "join"))
@@ -144,7 +142,6 @@ func (a *app) serve(cmds <-chan string) {
 
 // startRoom leaves any room and opens or joins another.
 func (a *app) startRoom(mode, code string, onCode func(string)) {
-	a.locked = ""
 	a.endRoom()
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &room{a: a, mode: mode, ctx: ctx, cancel: cancel, in: make(chan msg, 64), onCode: onCode}
@@ -203,7 +200,7 @@ func readMsg(p *peer) (m msg, err error) {
 }
 
 func (a *app) hello(mode string) msg {
-	return msg{T: "hello", V: version, Name: a.me.Name, Fp: a.fp, Engine: a.engine + a.scripts, Mode: mode, Rating: a.me.Rating, Custom: !a.me.Plain}
+	return msg{T: "hello", V: version, Name: a.me.Name, Fp: a.fp, Engine: a.engine + a.scripts, Mode: mode, Rating: a.me.Rating}
 }
 
 // greet swaps hellos and checks both have the same game.
@@ -268,11 +265,34 @@ func botNews(a, b string) string {
 }
 
 // pump forwards a peer's lobby messages into ch, and "stop" when it's gone.
+// bridged messages are passed on between two guests who are setting up a fight.
+var bridged = map[string]bool{"pick": true, "unpick": true, "go": true, "loaded": true}
+
+// skipTo throws away messages up to the given one.
+func (r *room) skipTo(all <-chan msg, what string) {
+	for {
+		select {
+		case m := <-all:
+			if m.T == what {
+				return
+			}
+		case <-r.ctx.Done():
+			return
+		}
+	}
+}
+
 func pump(ctx context.Context, m *member, ch chan msg) {
 	for {
 		f, err := m.p.ctl.recv()
 		var x msg
-		if err == nil && strings.IndexByte("GHDEF", f.kind) >= 0 && m.p.files != nil {
+		if err == nil && strings.IndexByte("MRGHDEF", f.kind) >= 0 && m.p.files != nil {
+			if q := m.bridge.Load(); q != nil {
+				q.ctl.send(f.kind, f.data)
+				continue
+			} else if m.mute.Load() {
+				continue
+			}
 			select {
 			case m.p.files <- f:
 			case <-ctx.Done():
@@ -286,6 +306,21 @@ func pump(ctx context.Context, m *member, ch chan msg) {
 			m.p.kill()
 		}
 		x.private = m
+		if q := m.bridge.Load(); q != nil && bridged[x.T] {
+			x.Name = ""
+			sendMsg(q, x)
+		}
+		if x.T == "choose" { // a new fight: whatever is left of the last one is old
+			for len(m.p.files) > 0 {
+				<-m.p.files
+			}
+		}
+		if x.T == "cancel" && m.p.files != nil { // wakes a transfer
+			select {
+			case m.p.files <- frame{}:
+			case <-m.p.dead:
+			}
+		}
 		select {
 		case ch <- x:
 		case <-ctx.Done():
@@ -353,7 +388,7 @@ func (r *room) host() error {
 					cnt.Unlock()
 					return
 				}
-				joined <- &member{p: p, name: h.Name, rating: h.Rating, custom: h.Custom}
+				joined <- &member{p: p, name: h.Name, rating: h.Rating}
 			}()
 		}
 	}()
@@ -368,6 +403,8 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 	all := make(chan msg, 64)
 	n := int(time.Now().Unix() % 100000)
 	var a, b *member
+	var pair [2]*member // two guests setting up their fight
+	loaded := map[*member]bool{}
 	var ra, rb string
 	var stop func()
 	var deadline <-chan time.Time
@@ -396,13 +433,12 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 		switch {
 		case a != nil:
 			l = append(l, "Fighting now:  "+a.name+"  VS  "+b.name)
+		case pair[0] != nil:
+			l = append(l, "Picking now:  "+pair[0].name+"  VS  "+pair[1].name)
 		case len(line) < 2:
 			l = append(l, "Waiting for someone to join...")
 		default:
 			l = append(l, "Press ENTER or START when you're ready.")
-		}
-		if r.a.locked != "" {
-			l = append(l, "", "Locked (you don't both have it):  "+strings.ReplaceAll(r.a.locked, "|", ", "))
 		}
 		if r.mode == "koth" {
 			for i, m := range line {
@@ -421,7 +457,7 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 		}
 		l = append(l, "", "ESC = leave")
 		for _, m := range line {
-			if m == a || m == b {
+			if m == a || m == b || m == pair[0] || m == pair[1] {
 				continue
 			}
 			if m.p == nil {
@@ -431,26 +467,7 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 			}
 		}
 	}
-	begin := func() {
-		if a != nil || len(line) < 2 {
-			return
-		}
-		x, y := line[0], line[1]
-		if !x.ready || !y.ready {
-			return
-		}
-		if picks(r.mode) {
-			if sendMsg(y.p, msg{T: "choose", Why: news}) != nil {
-				return
-			}
-			ok, err := r.choose(y.p, y.name, true, news, all)
-			if err != nil {
-				failed = err
-			}
-			if !ok {
-				return
-			}
-		}
+	launch := func(x, y *member) {
 		n++
 		a, b, ra, rb, deadline = x, y, "", "", nil
 		var t *tunnel
@@ -489,6 +506,70 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 			}
 		}
 	}
+	begin := func() {
+		if a != nil || pair[0] != nil || len(line) < 2 {
+			return
+		}
+		x, y := line[0], line[1]
+		if !x.ready || !y.ready || x.busy || y.busy {
+			return
+		}
+		if y.p == nil { // the owner always hosts their own fights
+			x, y = y, x
+		}
+		if x.p != nil { // two guests: they pick and share through us
+			pair, loaded = [2]*member{x, y}, map[*member]bool{}
+			x.bridge.Store(y.p)
+			y.bridge.Store(x.p)
+			sendMsg(x.p, msg{T: "choose", Why: news, Role: "host", Vs: y.name})
+			sendMsg(y.p, msg{T: "choose", Why: news, Role: "guest", Vs: x.name})
+			return
+		}
+		koth := r.mode == "koth"
+		if koth {
+			pair = [2]*member{x, y}
+			show() // the others see who is picking
+			pair = [2]*member{}
+			r.say(titles[r.mode], "", "You're up against "+y.name+"!", "Getting both rosters...")
+			y.mute.Store(false)
+			defer y.mute.Store(true)
+		}
+		if sendMsg(y.p, msg{T: "choose", Why: news, Role: "guest", Vs: x.name}) != nil {
+			return
+		}
+		var err error
+		ok := true
+		if koth {
+			err = r.swapRosters(y.p, true)
+		}
+		if err == nil {
+			ok, err = r.choose(y.p, y.name, true, news, all)
+		}
+		if l := r.later; len(l) > 0 { // what the others said meanwhile
+			r.later = nil
+			go func() {
+				for _, m := range l {
+					select {
+					case all <- m:
+					case <-r.ctx.Done():
+						return
+					}
+				}
+			}()
+		}
+		if err != nil {
+			if koth { // only this one leaves
+				y.p.kill()
+			} else {
+				failed = err
+			}
+			return
+		}
+		if ok {
+			launch(x, y)
+		}
+	}
+	tries := 0
 	finish := func() {
 		if stop != nil {
 			stop()
@@ -497,6 +578,12 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 		w := winner(ra, rb)
 		x, y := a, b
 		a, b, deadline = nil, nil, nil
+		if again(ra, rb) && tries < 2 {
+			tries++
+			launch(x, y)
+			return
+		}
+		tries = 0
 		news = noCount(ra, rb)
 		if r.mode == "bots" {
 			news = botNews(ra, rb)
@@ -519,11 +606,6 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 				line = append(rest, lose)
 			}
 		}
-		if r.mode != "koth" && !picks(r.mode) {
-			for _, m := range line {
-				m.ready = false
-			}
-		}
 	}
 	show()
 	for {
@@ -531,15 +613,15 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 		case <-r.ctx.Done():
 			return nil
 		case m := <-joined:
-			if picks(r.mode) {
+			if r.mode != "koth" {
 				r.say(titles[r.mode], "", m.name+" joined!", "Getting both rosters...")
-				r.custom = !r.a.me.Plain && m.custom
 				if err := r.swapRosters(m.p, true); err != nil {
 					m.p.kill()
 					return err
 				}
-				m.p.files = make(chan frame, 64)
 			}
+			m.mute.Store(r.mode == "koth")
+			m.p.files = make(chan frame, 64)
 			line = append(line, m)
 			news = m.name + " joined."
 			go pump(r.ctx, m, all)
@@ -569,11 +651,35 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 				line = keep
 				left()
 				news = q.name + " left."
+				if q == pair[0] || q == pair[1] { // the other one stops setting up
+					o := pair[0]
+					if o == q {
+						o = pair[1]
+					}
+					pair[0].bridge.Store(nil)
+					pair[1].bridge.Store(nil)
+					pair = [2]*member{}
+					o.busy = true
+					sendMsg(o.p, msg{T: "cancel"})
+				}
 				if q == a && ra == "" {
 					ra = "quit"
 				}
 				if q == b && rb == "" {
 					rb = "quit"
+				}
+			} else if m.T == "free" {
+				m.private.busy = false
+			} else if m.T == "loaded" {
+				if m.private == pair[0] || m.private == pair[1] {
+					loaded[m.private] = true
+				}
+				if len(loaded) == 2 {
+					x, y := pair[0], pair[1]
+					x.bridge.Store(nil)
+					y.bridge.Store(nil)
+					pair, loaded = [2]*member{}, map[*member]bool{}
+					launch(x, y)
 				}
 			} else {
 				r.take(m, &a, &b, &ra, &rb, n)
@@ -624,6 +730,12 @@ func (r *room) take(m msg, a, b **member, ra, rb *string, n int) {
 	}
 }
 
+// again: the fight stopped by itself in its first seconds, so it is simply
+// started once more with the same picks.
+func again(a, b string) bool {
+	return (a == "again" || b == "again") && a != "quit" && b != "quit" && winner(a, b) == 0
+}
+
 // winner compares what both games said. 1 or 2, or 0 when it doesn't count.
 func winner(a, b string) int {
 	won := func(s string) bool { return s == "win" || s == "left" }
@@ -671,7 +783,7 @@ func (r *room) localPlay(m msg) {
 	if role == "guest" {
 		p1, p2 = p2, p1
 	}
-	r.a.set("play", r.with(map[string]string{"name1": p1, "name2": p2, "role": role, "n": fmt.Sprint(m.N), "vs": showVs(m.Vs), "single": single, "kind": m.Mode, "locked": r.a.locked, "delay": fmt.Sprint(max(0, min(6, m.Delay)))}))
+	r.a.set("play", r.with(map[string]string{"name1": p1, "name2": p2, "role": role, "n": fmt.Sprint(m.N), "vs": showVs(m.Vs), "single": single, "kind": m.Mode, "delay": fmt.Sprint(max(0, min(6, m.Delay)))}))
 }
 
 func (r *room) join(code string) error {
@@ -699,17 +811,12 @@ func (r *room) join(code string) error {
 		return errors.New("That room isn't one you can join.")
 	}
 	r.say(titles[r.mode], "", "Joined "+h.Name+"'s room!", "", "Getting ready...")
-	if r.a.solo && !picks(r.mode) {
-		r.a.swap("official")
-		r.a.waitSwap(r.ctx, "official")
-	}
-	if picks(r.mode) {
-		r.custom = !r.a.me.Plain && h.Custom
+	if r.mode != "koth" { // there it happens before every fight
 		if err := r.swapRosters(p, false); err != nil {
 			return err
 		}
-		p.files = make(chan frame, 64)
 	}
+	p.files = make(chan frame, 64)
 
 	owner := &member{p: p, name: h.Name, rating: h.Rating}
 	all := make(chan msg, 64)
@@ -749,11 +856,29 @@ func (r *room) join(code string) error {
 					t.stop()
 					t = nil
 				}
-				if picks(r.mode) {
-					if _, err := r.choose(p, h.Name, false, strings.ReplaceAll(cleanText(m.Why), "\n", " "), all); err != nil {
+				why := strings.ReplaceAll(cleanText(m.Why), "\n", " ")
+				if r.mode != "koth" {
+					if _, err := r.choose(p, h.Name, false, why, all); err != nil {
 						return err
 					}
+					continue
 				}
+				host := m.Role == "host"
+				r.say(titles[r.mode], "", "You're up against "+showVs(m.Vs)+"!", "Getting both rosters...")
+				err := r.swapRosters(p, host)
+				if err == nil {
+					_, err = r.choose(p, showVs(m.Vs), host, why, all)
+				} else if errors.Is(err, errCancelled) {
+					r.skipTo(all, "cancel")
+				}
+				if errors.Is(err, errCancelled) {
+					r.say(titles[r.mode], "", "They left. Waiting for the next fight...")
+					sendMsg(p, msg{T: "free"})
+				} else if err != nil {
+					return err
+				}
+			case "cancel": // they left right after we were done loading
+				sendMsg(p, msg{T: "free"})
 			case "play":
 				if t != nil {
 					t.stop()
@@ -890,7 +1015,6 @@ func (r *room) ranked() error {
 	}
 	opp := &member{p: p, name: h.Name, rating: h.Rating}
 	all := make(chan msg, 64)
-	r.custom = !r.a.me.Plain && h.Custom
 	if err := r.swapRosters(p, host); err != nil {
 		return err
 	}
@@ -906,11 +1030,6 @@ func (r *room) ranked() error {
 		}
 		return errors.New(h.Name + " left before the fight.")
 	}
-	t, err := startTunnel(p, host)
-	if err != nil {
-		return errors.New("Close other copies of the game first.")
-	}
-	defer t.stop()
 	rated := r.mode == "ranked"
 	if rated {
 		r.a.me.Pending, r.a.me.PendingVs = true, h.Rating
@@ -924,35 +1043,47 @@ func (r *room) ranked() error {
 	if rated {
 		vs = fmt.Sprintf("%s %d", h.Name, h.Rating)
 	}
-	r.localPlay(msg{T: "play", N: 1, Mode: r.mode, Delay: frameDelay(p), Role: role, Vs: vs})
 	mine, theirs := "", ""
-	var limit <-chan time.Time
-	for mine == "" || theirs == "" {
-		select {
-		case <-r.ctx.Done(): // left on purpose
-			if rated {
-				r.a.rate(false, h.Rating)
+	for n := 1; n <= 3; n++ {
+		t, err := startTunnel(p, host)
+		if err != nil {
+			return errors.New("Close other copies of the game first.")
+		}
+		defer t.stop()
+		r.localPlay(msg{T: "play", N: n, Mode: r.mode, Delay: frameDelay(p), Role: role, Vs: vs})
+		mine, theirs = "", ""
+		var limit <-chan time.Time
+		for mine == "" || theirs == "" {
+			select {
+			case <-r.ctx.Done(): // left on purpose
+				if rated {
+					r.a.rate(false, h.Rating)
+				}
+				return nil
+			case m := <-r.in:
+				if m.T == "chat" {
+					sendMsg(p, m)
+				}
+				if m.T == "result" {
+					mine = m.R
+					sendMsg(p, m)
+					limit = time.After(15 * time.Second)
+				}
+			case m := <-all:
+				if m.T == "chat" {
+					r.a.chatIn(h.Name, m.Text)
+				} else if m.T == "result" && theirs == "" {
+					theirs = m.R
+				} else if m.T == "stop" && theirs == "" {
+					theirs = "quit"
+				}
+			case <-limit:
+				theirs = "none"
 			}
-			return nil
-		case m := <-r.in:
-			if m.T == "chat" {
-				sendMsg(p, m)
-			}
-			if m.T == "result" {
-				mine = m.R
-				sendMsg(p, m)
-				limit = time.After(15 * time.Second)
-			}
-		case m := <-all:
-			if m.T == "chat" {
-				r.a.chatIn(h.Name, m.Text)
-			} else if m.T == "result" && theirs == "" {
-				theirs = m.R
-			} else if m.T == "stop" && theirs == "" {
-				theirs = "quit"
-			}
-		case <-limit:
-			theirs = "none"
+		}
+		t.stop()
+		if !again(mine, theirs) {
+			break
 		}
 	}
 	p.ctl.drain(time.Second)
@@ -974,17 +1105,4 @@ func (r *room) ranked() error {
 	r.a.me.Pending = false
 	r.a.saveProfile()
 	return errors.New("That match didn't count.\nYour rating stays the same.")
-}
-
-// waitSwap waits until the game reopened with the custom characters.
-func (a *app) waitSwap(ctx context.Context, which string) {
-	for i := 0; i < 600 && ctx.Err() == nil; i++ {
-		a.mu.Lock()
-		ok := a.dir == a.dirOf(which) && a.next == ""
-		a.mu.Unlock()
-		if ok {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
 }

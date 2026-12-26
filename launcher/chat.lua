@@ -62,6 +62,7 @@ end
 hook.add('loop', 'chat', function()
 	if not online.fighting then return end
 	tick = tick + 1
+	online.ticks = (online.ticks or 0) + 1
 	if not told then
 		told = true
 		online.send('fight on')
@@ -123,6 +124,7 @@ hook.add('loop', 'chat', function()
 			else
 				paused, back = false, 15
 				resetKey()
+				online.quit = true
 				endMatch()
 				return
 			end

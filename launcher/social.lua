@@ -38,17 +38,6 @@ local function social()
 	return s
 end
 
--- The custom characters switch: the launcher remembers it for next time.
-local custom = nil
-function online.custom(flip)
-	if custom == nil then custom = social().custom == '1' end
-	if flip then
-		custom = not custom
-		send('cust ' .. (custom and 'on' or 'off'))
-	end
-	return custom
-end
-
 local draw = online.draw
 
 -- A list with a cursor. build() returns title lines and {label, function}
@@ -176,7 +165,6 @@ local function friendScreen()
 				local n = ask("TYPE YOUR FRIEND'S USERNAME", 'They can see it at the top of their own FRIENDS screen.')
 				if n ~= '' then send('friend name ' .. n) end
 			end})
-			table.insert(rows, {'CUSTOM CHARACTERS IN FIGHTS:  ' .. (online.custom() and 'ON' or 'OFF'), function() online.custom(true) end})
 			table.insert(rows, {'+ MAKE A ROOM WITH A CODE', function() return go('friend') end})
 		end
 		local head = {'FRIENDS', s.account and ('Your username is ' .. (s.user or '') .. '. Friends add you with it.') or 'Sign in first: ACCOUNT on the main menu', s.note or ''}

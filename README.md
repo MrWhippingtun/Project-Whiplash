@@ -7,7 +7,6 @@ A free 2D fighting game with online play, built on the open-source [Ikemen GO](h
 Get the newest version from the **[Releases page](../../releases/latest)**.
 
 - **PC (Windows):** download `WHIPLASH-PC.zip`, extract it, open `WHIPLASH.exe`.
-- **Android:** download `WHIPLASH-Android.apk` if it is listed. Early test version: offline only for now.
 
 Both players need the same version to play online.
 
@@ -19,11 +18,11 @@ Move with **W A S D**. Punch with **U I O**, kick with **J K L**. **Enter** is S
 
 Make an account first (ACCOUNT in the menu). There is no password recovery.
 
-- **Ranked**, **Random Match** and **King of the Hill** use the starter fighters.
-- **Friend Match** shows both players' characters. Pick any of them; only the two you picked are sent, and nothing at all if you both have them.
+- **There are no built-in fighters.** Add at least one character of your own to play, online or offline.
+- Every online mode shows both players' characters. Pick any of them; only the ones you picked are sent, and nothing at all if you both have them. Big downloads come with a warm-up fight.
+- **King of the Hill:** up to eight people, winner stays.
 - **2v2 vs players:** two players, each with a team of two.
 - **2v2 vs bots:** you and another player against two computer fighters.
-- **Custom characters switch** on every online match (both players need it on). Big downloads come with a warm-up fight.
 - **Random Match:** fight anyone who is also looking, no rating.
 - **Friends:** add people by username, then invite them. They get a pop-up and join with one button.
 - **View characters:** pick an online friend to see what they have, and save one to your game.
@@ -32,7 +31,7 @@ Make an account first (ACCOUNT in the menu). There is no password recovery.
 
 Drop the character's folder (or its .zip) into `chars`. That's it: choose **PLAY OFFLINE** and it's there. Stages go in `stages`.
 
-In Friend Match, both of you can use each other's added characters. Turn on *Save Friends' Characters* in the game settings to keep the ones you fight.
+Turn on *Save Friends' Characters* in the game settings to keep the ones you fight.
 
 ## Adding a mod to the in-game mod page (project owner)
 
@@ -48,7 +47,7 @@ Only add things you made or have permission to share.
 ## What's in here
 
 - `launcher/`: the WHIPLASH program (Go). Online rooms, matchmaking, character sharing, menus and balance rules.
-- `.github/workflows/`: builds the PC and Android downloads.
+- `.github/workflows/`: builds the PC download.
 
 ## Credits and licences
 

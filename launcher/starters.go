@@ -1,83 +1,38 @@
 package main
 
 import (
-	"archive/zip"
-	"bytes"
-	"crypto/sha256"
-	_ "embed"
-	"encoding/hex"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 )
 
-// The starter fighters travel inside the program. Online everyone always has
-// them, even after deleting or changing their folders in chars.
+// WHIPLASH comes with stages but no fighters: every player adds their own.
 
-//go:embed starters.zip
-var startersZip []byte
-
-// addStarters puts the built-in fighters into the official game and remembers
-// which ones the player took out of chars, so offline respects that.
-func (a *app) addStarters() error {
-	a.removed = map[string]bool{}
-	for k := range starters {
-		if strings.HasPrefix(k, "chars/") && !exists(filepath.Join(a.base, filepath.FromSlash(k))) {
-			a.removed[k] = true
-		}
-	}
-	for k := range a.official {
-		if strings.HasPrefix(k, "chars/") {
-			delete(a.official, k)
-		}
-	}
-	z, err := zip.NewReader(bytes.NewReader(startersZip), int64(len(startersZip)))
-	if err != nil {
-		return err
-	}
-	for _, f := range z.File {
-		if strings.HasSuffix(f.Name, "/") {
-			continue
-		}
-		r, err := f.Open()
-		if err != nil {
-			return err
-		}
-		b, err := io.ReadAll(r)
-		r.Close()
-		if err != nil {
-			return err
-		}
-		sum := sha256.Sum256(b)
-		h := hex.EncodeToString(sum[:])
-		dst := filepath.Join(a.home, "starters", filepath.FromSlash(f.Name))
-		if have, _ := hashFile(dst); have != h {
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return err
-			}
-			os.Remove(dst)
-			if err := os.WriteFile(dst, b, 0o644); err != nil {
-				return err
+// hasFighter says whether the player added at least one character that can be
+// used online (a folder; a .zip only works offline).
+func (a *app) hasFighter() bool {
+	for _, d := range []string{"chars", "my_characters"} {
+		es, _ := os.ReadDir(filepath.Join(a.base, d))
+		for _, e := range es {
+			if e.IsDir() && (d != "chars" || isAdded("chars/"+e.Name())) {
+				if hasDef(filepath.Join(a.base, d, e.Name()), 1) {
+					return true
+				}
 			}
 		}
-		a.official[strings.ToLower(f.Name)] = entry{P: f.Name, S: int64(len(b)), H: h}
-		a.offPath[h] = dst
 	}
-	return nil
+	return false
 }
 
-// offlineRoster is the official game without the starters the player removed.
-func (a *app) offlineRoster() manifest {
-	m := manifest{}
-	for k, e := range a.official {
-		if p := strings.SplitN(k, "/", 3); len(p) == 3 && a.removed[p[0]+"/"+p[1]] {
-			continue
+func hasDef(dir string, deeper int) bool {
+	es, _ := os.ReadDir(dir)
+	for _, e := range es {
+		if !e.IsDir() && strings.EqualFold(filepath.Ext(e.Name()), ".def") || e.IsDir() && deeper > 0 && hasDef(filepath.Join(dir, e.Name()), deeper-1) {
+			return true
 		}
-		m[k] = e
 	}
-	return m
+	return false
 }
 
 // starterStages tells the pick screen which stages everybody has.

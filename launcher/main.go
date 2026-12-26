@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "0.7.2"
+const version = "0.8.0"
 
 //go:embed online.lua
 var luaMod string
@@ -74,7 +74,6 @@ type app struct {
 	fp       string
 	me       profile
 	room     *room
-	locked   string // characters only one of the two players has
 	chat     []string
 	chatN    int
 	chatAt   time.Time
@@ -82,7 +81,6 @@ type app struct {
 	modIndex string
 	solo     bool            // the custom copy holds only our own characters, offline
 	reload   bool            // look at the added characters again before reopening
-	removed  map[string]bool // starters the player deleted from chars
 	broken   map[string]bool // added things that crashed the game
 	soloHas  string          // what had been added when the game was last opened
 	pending  string          // online command to run once the official copy is back
@@ -96,7 +94,6 @@ type app struct {
 type profile struct {
 	Keep                 bool              // save friends' characters into chars
 	Keys                 map[string]string // changed in an online fight, not in config.ini yet
-	Plain                bool              // custom characters switched off for online matches
 	Full                 string            // "on" or "off": fill the screen (F5)
 	Name, Disp           string            // Disp is what others see instead of the username
 	Rating, Wins, Losses int
@@ -368,8 +365,10 @@ func (a *app) loadOfficial() error {
 		}
 	}
 	a.official, a.offPath = m, p
-	if err := a.addStarters(); err != nil {
-		return err
+	for k := range a.official { // everybody brings their own fighters
+		if strings.HasPrefix(k, "chars/") {
+			delete(a.official, k)
+		}
 	}
 	if a.engine, err = hashFile(filepath.Join(a.base, a.exe)); err != nil {
 		return err

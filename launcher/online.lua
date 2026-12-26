@@ -174,12 +174,11 @@ end)
 local function playMatch(s)
 	local host = s.role == 'host'
 	local t0 = os.time()
+	online.ticks, online.quit = 0, false
 	online.winner, online.played, online.single, online.warning = -1, false, s.single == '1', nil
 	online.names = (s.name1 or '') ~= '' and {online.teamName(s, 1), online.teamName(s, 2)} or nil
 	online.picked = pickedFight(s)
 	if online.picked then motif.vs_screen.time = 150 end -- they already saw who it is
-	online.locked = {}
-	for n in (s.locked or ''):gmatch('[^|]+') do table.insert(online.locked, n) end
 	local bots = (s.kind or ''):match('^bots') ~= nil
 	-- The engine gives the guest the host's value when the match syncs.
 	local delay = tonumber(s.delay)
@@ -256,14 +255,13 @@ local function playMatch(s)
 	elseif online.winner == 0 then
 		r = 'draw'
 	else -- nobody finished: whoever got disconnected on didn't quit
-		r = (not (fine and synced) and 'nosync') or (warned() and 'left') or 'quit'
+		r = (not (fine and synced) and 'nosync') or (warned() and 'left') or (not online.quit and (online.ticks or 0) < 240 and 'again') or 'quit'
 	end
 	replayStop()
 	exitNetPlay()
 	exitReplay()
 	getSessionWarning()
 	online.single, online.picked, online.names = false, nil, nil
-	online.locked = {}
 	restore()
 	esc(false)
 	send('result ' .. s.n .. ' ' .. r)
@@ -410,38 +408,19 @@ main.t_itemname.oname = function(t, i)
 	return nil
 end
 
--- Characters only one of the two players has: grey boxes nobody can pick.
-online.locked = {}
-local lockRect = rectNew()
-rectSetColor(lockRect, 96, 96, 104)
-rectSetAlpha(lockRect, 200, 56)
-rectSetLayerno(lockRect, 2)
-rectSetLocalcoord(lockRect, 1280, 720)
-hook.add('start.f_selectScreen', 'locked', function()
-	if #online.locked == 0 then return end
-	local si, n = motif.select_info, 0
-	local w, h = si.cell.size[1], si.cell.size[2]
-	local txt = motif.title_info.textinput.TextSpriteData
-	for row = 1, si.rows do
-		for col = 1, si.columns do
-			local c = start.f_selGrid((row - 1) * si.columns + col)
-			if (c == nil or c.char == nil) and n < #online.locked then
-				n = n + 1
-				local g = start.t_grid[row][col]
-				local x, y = si.pos[1] + g.x, si.pos[2] + g.y
-				rectSetWindow(lockRect, x, y, x + w, y + h)
-				rectUpdate(lockRect)
-				rectDraw(lockRect)
-				textImgReset(txt)
-				textImgSetLayerno(txt, 2)
-				textImgSetPos(txt, x + 5, y + h / 2)
-				textImgSetScale(txt, w / 170, w / 170)
-				textImgSetText(txt, online.locked[n]:sub(1, 11) .. '\\nLOCKED')
-				textImgDraw(txt)
-			end
+-- There are no built-in fighters: without one of your own, nothing can start.
+for _, item in ipairs({'arcade', 'freebattle', 'versus', 'teamversus', 'training', 'survival', 'timeattack', 'watch'}) do
+	local real = main.t_itemname[item]
+	main.t_itemname[item] = function(...)
+		main.f_waitForPreloads(true)
+		if #main.t_randomChars == 0 then
+			send('mods folder')
+			main.f_warning("You don't have a character yet.\n\nPut a character's folder into the chars folder\n(it just opened), then choose PLAY OFFLINE again.\nOr get one from MODS on the main menu.", motif[main.group], motif[main.background])
+			return nil
 		end
+		return real(...)
 	end
-end)
+end
 
 -- Continue a session after the launcher swapped the character set.
 local first = true

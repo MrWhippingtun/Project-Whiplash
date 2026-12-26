@@ -34,7 +34,7 @@ type pick struct {
 
 // picks says which modes choose characters this way.
 func picks(mode string) bool {
-	return mode != "koth" && mode != "join" && mode != "look"
+	return mode != "join" && mode != "look"
 }
 
 // Transfers bigger than this get a practice fight while you wait.
@@ -139,29 +139,9 @@ func fighterName(s string) string {
 	return s[:min(len(s), 22)]
 }
 
-// starterFighters are in every copy of the game.
-func (a *app) starterFighters() []*fighter {
-	m := manifest{}
-	for k, e := range a.official {
-		if strings.HasPrefix(k, "chars/") {
-			m[k] = e
-		}
-	}
-	files, digest := (&app{official: manifest{}}).customUnits(m)
-	l := a.fighters(files, digest, func(h string) string { return a.offPath[h] })
-	for _, f := range l {
-		f.who = "starter"
-	}
-	return l
-}
-
 // swapRosters tells the other player what we have and learns what they have.
 func (r *room) swapRosters(p *peer, host bool) error {
 	a := r.a
-	if !r.custom { // somebody has custom characters switched off
-		r.roster = a.starterFighters()
-		return nil
-	}
 	mine, paths, err := a.scanMine()
 	if err != nil {
 		return err
@@ -181,7 +161,17 @@ func (r *room) swapRosters(p *peer, host bool) error {
 	if err := p.ctl.send('R', pack(ours)); err != nil {
 		return err
 	}
-	f, err := expect(p.ctl, 'M')
+	next := func(kind byte) (frame, error) { return expect(p.ctl, kind) }
+	if p.files != nil { // somebody else reads the line already
+		next = func(kind byte) (frame, error) {
+			f, err := p.nextFile()
+			if err == nil && f.kind != kind {
+				err = errors.New("Couldn't read your friend's characters.")
+			}
+			return f, err
+		}
+	}
+	f, err := next('M')
 	if err != nil {
 		return err
 	}
@@ -192,7 +182,7 @@ func (r *room) swapRosters(p *peer, host bool) error {
 	if err := theirs.check(); err != nil {
 		return err
 	}
-	if f, err = expect(p.ctl, 'R'); err != nil {
+	if f, err = next('R'); err != nil {
 		return err
 	}
 	var cards []*fighter
@@ -206,14 +196,11 @@ func (r *room) swapRosters(p *peer, host bool) error {
 		real[x.ID] = x
 	}
 	all := map[string]*fighter{}
-	list := a.starterFighters()
-	for _, x := range list {
-		all[x.ID] = x
-	}
+	var list []*fighter
 	add := func(l []*fighter, who string) {
 		for _, x := range l {
 			if have := all[x.ID]; have != nil {
-				if have.who != "starter" && have.who != who {
+				if have.who != who {
 					have.who = "both"
 				}
 				continue
@@ -244,8 +231,8 @@ func (r *room) swapRosters(p *peer, host bool) error {
 		add(others, "them")
 		add(ours, "me")
 	}
-	if n := len(a.starterFighters()); len(list) > n { // the starter is only for when there is nobody else
-		list = list[n:]
+	if len(list) == 0 {
+		return errors.New("Neither of you has a character yet.")
 	}
 	r.roster = list
 	return nil
@@ -298,11 +285,11 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 		me = "1"
 	}
 	limit := "0"
-	if r.mode == "quick" || strings.HasSuffix(r.mode, "q") || r.mode == "ranked" {
+	if r.mode == "quick" || strings.HasSuffix(r.mode, "q") || r.mode == "ranked" || r.mode == "koth" {
 		limit = "45"
 	}
 	kv := func() map[string]string {
-		m := map[string]string{"me": me, "vs": showVs(them), "myname": showVs(r.a.me.Name), "title": titles[r.mode], "news": news, "limit": limit, "mine": "", "theirs": "", "need": "1", "kind": r.mode, "custom": yes(r.custom)}
+		m := map[string]string{"me": me, "vs": showVs(them), "myname": showVs(r.a.me.Name), "title": titles[r.mode], "news": news, "limit": limit, "mine": "", "theirs": "", "need": "1", "kind": r.mode}
 		if two {
 			m["need"] = "2"
 		}
@@ -339,12 +326,18 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 				continue
 			}
 		case m = <-all:
+			if m.private != nil && m.private.p != p { // somebody waiting in the same room
+				r.later = append(r.later, m)
+				continue
+			}
 			switch m.T {
+			case "cancel":
+				return false, errCancelled
 			case "stop":
 				all <- m // whoever runs the room deals with that
 				return false, nil
 			case "chat":
-				r.a.chatIn(them, m.Text)
+				r.a.chatIn(chatName(m, them), m.Text)
 				continue
 			case "pick":
 				theirs = good(m)
@@ -362,13 +355,8 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 		}
 		if host && mine != nil && theirs != nil {
 			duel = [2]pick{*mine, *theirs}
-			if bots { // the computer uses starters or what you two picked, so nothing more is sent
+			if bots { // the computer uses what you two picked, so nothing more is sent
 				may := []string{mine.ID, theirs.ID}
-				for _, f := range r.roster {
-					if f.who == "starter" {
-						may = append(may, f.ID)
-					}
-				}
 				cpu = [2]string{may[rand.IntN(len(may))], may[rand.IntN(len(may))]}
 			}
 			sendMsg(p, msg{T: "go", Duel: duel, Bots: cpu})
@@ -412,6 +400,13 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 		case <-wait:
 			return false, errors.New("The other game stopped answering.")
 		case m := <-all:
+			if m.private != nil && m.private.p != p {
+				r.later = append(r.later, m)
+				continue
+			}
+			if m.T == "cancel" {
+				return false, errCancelled
+			}
 			if m.T == "stop" {
 				all <- m
 				return false, nil
@@ -421,6 +416,13 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 			}
 		}
 	}
+}
+
+func chatName(m msg, them string) string {
+	if m.Name != "" {
+		return showVs(m.Name)
+	}
+	return them
 }
 
 func yes(b bool) string {
@@ -463,9 +465,6 @@ func (r *room) src(h string) string {
 func (r *room) trade(p *peer, show func(pct, line string, big bool), l ...*fighter) error {
 	plan := map[string]planned{}
 	for _, f := range l {
-		if f.who == "starter" {
-			continue
-		}
 		for _, x := range f.files {
 			plan[f.ID+"/"+strings.ToLower(x.P)] = x
 		}

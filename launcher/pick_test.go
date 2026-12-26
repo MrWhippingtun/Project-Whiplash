@@ -39,6 +39,76 @@ func idOf(t *testing.T, a *app, name, who string) string {
 	return ""
 }
 
+func addFighters(t *testing.T, a *app, names ...string) {
+	for _, who := range names {
+		putFighter(t, a.base, who)
+		d := filepath.Join(a.base, "chars", who)
+		for _, f := range []string{"kfm720.sff", "kfm720.cmd", "kfm720.air"} {
+			b, _ := os.ReadFile(filepath.Join(d, f))
+			os.WriteFile(filepath.Join(d, f), append(b, who...), 0o644)
+		}
+		os.Remove(filepath.Join(d, "kfm720.def"))
+		os.WriteFile(filepath.Join(d, who+".def"), []byte("[Info]\nname=\""+who+"\"\n[Files]\ncmd=kfm720.cmd\nsprite=kfm720.sff\nanim=kfm720.air\n"), 0o644)
+	}
+}
+
+// King of the Hill with three people: the two guests can fight each other with
+// their own characters, and one leaving while they set up doesn't break the room.
+func TestKothSharing(t *testing.T) {
+	s := fakeBoard()
+	defer s.Close()
+	var apps [3]*app
+	for i, n := range []string{"Alpha", "Bravo", "Delta"} {
+		c, _ := signIn(n, "correct horse")
+		a := &app{base: tempDir(t), home: tempDir(t), dir: tempDir(t), board: s.URL, official: manifest{}, offPath: map[string]string{}}
+		a.cache = filepath.Join(a.home, "downloads")
+		os.MkdirAll(a.dir+"/save/online", 0o755)
+		a.useAccount(c)
+		addFighters(t, a, n+"Man")
+		apps[i] = a
+	}
+	x, y, z := apps[0], apps[1], apps[2]
+	defer func() {
+		for _, a := range apps {
+			a.endRoom()
+		}
+	}()
+	code := make(chan string, 1)
+	x.startRoom("koth", "", func(c string) { code <- c })
+	room := <-code
+	fight := func(a, b *app, an, bn string) {
+		t.Helper()
+		seen(t, a, "mode=pick", "vs="+bn)
+		seen(t, b, "mode=pick", "vs="+an)
+		// everybody plays the other one's character
+		a.room.in <- msg{T: "pick", ID: idOf(t, a, bn+"Man", "them"), Pal: 1}
+		b.room.in <- msg{T: "pick", ID: idOf(t, b, an+"Man", "them"), Pal: 1}
+		seen(t, a, "mode=play", "vs="+bn, bn+"Man.def")
+		seen(t, b, "mode=play", "vs="+an, an+"Man.def")
+	}
+	result := func(a *app, r string) {
+		n := atoi(strings.Split(strings.Split("\n"+seen(t, a, "mode=play"), "\nn=")[1], "\n")[0])
+		a.room.in <- msg{T: "result", N: n, R: r}
+	}
+	y.startRoom("join", room, nil)
+	fight(x, y, "Alpha", "Bravo")
+	z.startRoom("join", room, nil)
+	seen(t, z, "Fighting now")
+	result(x, "loss")
+	result(y, "win")
+	fight(y, z, "Bravo", "Delta") // through the owner
+	seen(t, x, "Fighting now:  Bravo  VS  Delta")
+	result(y, "win")
+	result(z, "loss")
+	fight(x, y, "Alpha", "Bravo")
+	result(x, "loss")
+	result(y, "win")
+	seen(t, y, "mode=pick", "vs=Delta")
+	seen(t, z, "mode=pick", "vs=Bravo")
+	z.endRoom() // leaves while picking
+	fight(x, y, "Alpha", "Bravo")
+}
+
 // Two friends who each added a different character: both see both, pick each
 // other's, and only what was picked is downloaded, saved and playable.
 func TestPickAndLoad(t *testing.T) {
@@ -53,17 +123,7 @@ func TestPickAndLoad(t *testing.T) {
 		a.cache = filepath.Join(a.home, "downloads")
 		os.MkdirAll(a.dir+"/save/online", 0o755)
 		a.useAccount(c)
-		if err := a.addStarters(); err != nil {
-			t.Fatal(err)
-		}
-		for _, who := range [][]string{{"Shadow", "Extra1"}, {"Ghost", "Extra2"}}[i] {
-			for _, f := range []string{"kfm720.sff", "kfm720.cmd", "kfm720.air"} {
-				b, _ := os.ReadFile(filepath.Join(a.home, "starters", "chars", "kfm720", f))
-				os.MkdirAll(filepath.Join(a.base, "chars", who), 0o755)
-				os.WriteFile(filepath.Join(a.base, "chars", who, f), append(b, who...), 0o644)
-			}
-			os.WriteFile(filepath.Join(a.base, "chars", who, who+".def"), []byte("[Info]\nname=\""+who+"\"\n[Files]\ncmd=kfm720.cmd\nsprite=kfm720.sff\nanim=kfm720.air\n"), 0o644)
-		}
+		addFighters(t, a, [][]string{{"Shadow", "Extra1"}, {"Ghost", "Extra2"}}[i]...)
 		apps[i] = a
 	}
 	x, y := apps[0], apps[1]

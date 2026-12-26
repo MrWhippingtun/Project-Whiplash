@@ -57,7 +57,6 @@ func (r *room) visit(key string) error {
 	if _, err := r.greet(p, "look"); err != nil {
 		return err
 	}
-	r.custom = true
 	if err := r.swapRosters(p, true); err != nil {
 		return err
 	}
@@ -133,7 +132,7 @@ func (a *app) visited(code string) {
 		return
 	}
 	defer p.kill()
-	r := &room{a: a, mode: "look", custom: true, ctx: ctx, cancel: stop, in: make(chan msg, 1)}
+	r := &room{a: a, mode: "look", ctx: ctx, cancel: stop, in: make(chan msg, 1)}
 	if h, err := r.greet(p, ""); err != nil || h.Mode != "look" || r.swapRosters(p, false) != nil {
 		return
 	}

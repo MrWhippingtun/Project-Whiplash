@@ -277,18 +277,7 @@ func (a *app) buildSolo() error {
 	if err != nil {
 		return err
 	}
-	roster := a.offlineRoster()
-	for k := range mine {
-		if strings.HasPrefix(k, "chars/") { // your own fighters take the starter's place
-			for o := range roster {
-				if strings.HasPrefix(o, "chars/") {
-					delete(roster, o)
-				}
-			}
-			break
-		}
-	}
-	m := asManifest(merge(roster, mine))
+	m := asManifest(merge(a.official, mine))
 	src := func(h string) string {
 		if f := paths[h]; f != "" {
 			return f
@@ -297,11 +286,6 @@ func (a *app) buildSolo() error {
 	}
 	v := a.view(m, src)
 	sel, chars, _ := buildSelect(v.read(a.selPath), "", v)
-	if chars == 0 { // nobody left to pick, so bring the starters back
-		m = asManifest(merge(a.official, mine))
-		v = a.view(m, src)
-		sel, chars, _ = buildSelect(v.read(a.selPath), "", v)
-	}
 	gridCells = chars + 1
 	return a.build(a.dirOf("custom"), m, src, a.extras([]byte(sel), true))
 }

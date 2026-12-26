@@ -115,10 +115,15 @@ func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool,
 		return err
 	}
 	var sent, sendTotal atomic.Int64
+	var halt atomic.Bool
+	serving := false
 	sendErr := make(chan error, 1)
 	serve := func(hashes []string) {
 		sendErr <- func() error {
 			for _, h := range hashes {
+				if halt.Load() {
+					return errCancelled
+				}
 				f, err := os.Open(own[h])
 				if err != nil {
 					return fmt.Errorf("can't read a file your friend needs: %w", err)
@@ -129,6 +134,10 @@ func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool,
 				}
 				buf := make([]byte, 128<<10)
 				for {
+					if halt.Load() {
+						f.Close()
+						return errCancelled
+					}
 					n, err := f.Read(buf)
 					if n > 0 {
 						if e := p.ctl.send('D', buf[:n]); e != nil {
@@ -153,6 +162,11 @@ func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool,
 			return nil
 		}()
 	}
+	defer func() { // nothing of this may arrive after we said we stopped
+		if halt.Store(true); serving {
+			<-sendErr
+		}
+	}()
 	var got int64
 	done, theyDone, served := false, false, false
 	var cur *os.File
@@ -202,6 +216,7 @@ func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool,
 		case err := <-recvErr:
 			return err
 		case err := <-sendErr:
+			serving = false
 			if err != nil {
 				return err
 			}
@@ -237,6 +252,10 @@ func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool,
 						}
 					}
 				}
+				if serving || served {
+					return errors.New("bad file request")
+				}
+				serving = true
 				go serve(out)
 			case 'H':
 				h := string(f.data)

@@ -46,11 +46,17 @@ func (p *peer) kill() {
 func (p *peer) nextFile() (frame, error) {
 	select {
 	case f := <-p.files:
+		if f.kind == 0 {
+			return f, errCancelled
+		}
 		return f, nil
 	case <-p.dead:
 		return frame{}, errors.New("The other player's game closed.")
 	}
 }
+
+// errCancelled: the other player left while a King of the Hill fight was being set up.
+var errCancelled = errors.New("cancelled")
 
 var errNoRoute = errors.New("no route")
 

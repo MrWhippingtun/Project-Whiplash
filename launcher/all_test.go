@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -305,17 +306,6 @@ func TestMediaRelay(t *testing.T) {
 	}
 }
 
-func TestShared(t *testing.T) {
-	a := &app{official: mk(h1, "chars/kfm/kfm.def")}
-	host := mk(h2, "chars/mod_ryu/ryu/ryu.def", "chars/mod_ryu/ryu/ryu.sff", "chars/ken/ken.def", "chars/kfm/kfm.def")
-	guest := mk(h2, "chars/ryu/ryu.def", "chars/ryu/ryu.sff", "chars/guile/guile.def")
-	guest["chars/ken/ken.def"] = entry{"chars/ken/ken.def", 5, h1} // same name, different version
-	p, both, locked := a.sharedPlan(host, guest)
-	if both != 1 || strings.Join(locked, ",") != "guile,ken" || len(p) != 3 || p["chars/mod_ryu/ryu/ryu.def"].H != h2 || p["chars/kfm/kfm.def"].H != h1 {
-		t.Error(both, locked, p)
-	}
-}
-
 func TestChat(t *testing.T) {
 	bad := rot13("shpx")
 	for in, want := range map[string]string{"good game!": "good game!", "nice pass, hit me": "nice pass, hit me", "you " + bad + "!": "you *****", strings.Join(strings.Split(bad, ""), " ") + " ok": "* * * * ok", "a\nb|c\x07": "abc"} {
@@ -407,46 +397,50 @@ func TestAdded(t *testing.T) {
 	}
 }
 
-func TestStartersAlwaysThere(t *testing.T) {
-	dir := tempDir(t)
-	a := &app{base: dir, home: filepath.Join(dir, "online_play"), official: manifest{"chars/kfm/kfm.def": {P: "chars/kfm/kfm.def", H: h1}, "data/x": {P: "data/x", H: h1}}, offPath: map[string]string{}}
-	os.MkdirAll(filepath.Join(dir, "chars", "kfm720"), 0o755)
-	if err := a.addStarters(); err != nil {
+// putFighter unpacks the test fighter as chars/<name>.
+func putFighter(t *testing.T, base, name string) {
+	t.Helper()
+	z, err := zip.OpenReader("testdata/fighter.zip")
+	if err != nil {
 		t.Fatal(err)
 	}
-	for k := range starters {
-		if !strings.HasPrefix(k, "chars/") {
+	defer z.Close()
+	for _, f := range z.File {
+		if strings.HasSuffix(f.Name, "/") {
 			continue
 		}
-		n, off := 0, 0
-		for f, e := range a.official {
-			if strings.HasPrefix(f, k+"/") {
-				n++
-				if !exists(a.offPath[e.H]) {
-					t.Fatal("missing file", f)
-				}
-			}
-		}
-		for f := range a.offlineRoster() {
-			if strings.HasPrefix(f, k+"/") {
-				off++
-			}
-		}
-		if (n > 0) != (k == "chars/kfm720") || (off > 0) != (n > 0) {
-			t.Fatal(k, n, off)
-		}
+		r, _ := f.Open()
+		b, _ := io.ReadAll(r)
+		r.Close()
+		to := filepath.Join(base, "chars", name, strings.TrimPrefix(f.Name, "chars/kfm720/"))
+		os.MkdirAll(filepath.Dir(to), 0o755)
+		os.WriteFile(to, b, 0o644)
 	}
-	if _, old := a.official["chars/kfm/kfm.def"]; old || a.official["chars/kfm720/kfm720.def"].H == h1 {
-		t.Fatal("a changed starter was used online")
+}
+
+func TestHasFighter(t *testing.T) {
+	a := &app{base: tempDir(t)}
+	os.MkdirAll(a.base+"/chars/empty", 0o755)
+	putFighter(t, a.base, "kfm720")
+	if a.hasFighter() {
+		t.Fatal("the old built-in fighter counts")
+	}
+	os.MkdirAll(a.base+"/chars/Naruto/Naruto", 0o755)
+	os.WriteFile(a.base+"/chars/Naruto/Naruto/n.def", nil, 0o644)
+	if !a.hasFighter() {
+		t.Fatal("not seen")
 	}
 }
 
 func TestIcons(t *testing.T) {
 	a := &app{base: tempDir(t), home: tempDir(t), official: manifest{}, offPath: map[string]string{}}
-	if err := a.addStarters(); err != nil {
+	putFighter(t, a.base, "Someone")
+	m, paths, err := a.scanMine()
+	if err != nil {
 		t.Fatal(err)
 	}
-	l := a.starterFighters()
+	files, digest := a.customUnits(m)
+	l := a.fighters(files, digest, func(h string) string { return paths[h] })
 	if len(l) != 1 {
 		t.Fatal(len(l))
 	}
@@ -460,6 +454,17 @@ func TestIcons(t *testing.T) {
 	}
 	if cleanStage("stages/../data/x.def") != "" || cleanStage("save/x.def") != "" || cleanStage("stages\\a.def") != "stages/a.def" {
 		t.Error("stage path")
+	}
+}
+
+func TestAgain(t *testing.T) {
+	for _, x := range []struct {
+		a, b string
+		want bool
+	}{{"again", "again", true}, {"again", "left", true}, {"again", "quit", false}, {"win", "loss", false}, {"quit", "left", false}, {"draw", "draw", false}} {
+		if again(x.a, x.b) != x.want {
+			t.Error(x)
+		}
 	}
 }
 

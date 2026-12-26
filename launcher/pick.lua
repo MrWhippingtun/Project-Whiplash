@@ -248,7 +248,6 @@ function online.pickScreen(s)
 			say(bots and '+' or 'VS', 640, 270, 2.2, 0)
 			if bots then say('against two bots', 640, 300, 0.75, 0, 170, 170, 200)
 			elseif s.need == '2' and not picked then say(first and 'Pick your second fighter' or 'Pick your first fighter', 640, 300, 0.75, 0, 255, 215, 120) end
-			if s.custom == '0' then say('Custom characters are off', 640, 415, 0.65, 0, 170, 170, 200) end
 			if s.me == '1' then
 				say('STAGE', 640, 330, 0.8, 0, 170, 170, 200)
 				say(maps[stageAt].name, 640, 358, 0.9, 0)
