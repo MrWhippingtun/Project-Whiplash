@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "0.7.0"
+const version = "0.7.1"
 
 //go:embed online.lua
 var luaMod string

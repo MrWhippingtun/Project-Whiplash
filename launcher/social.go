@@ -64,7 +64,7 @@ func (a *app) social(cmd string) bool {
 		online = true
 	case "friend":
 		online = len(w) == 1
-	case "acct", "friends", "publish", "keep", "full", "fight", "key", "cust":
+	case "acct", "friends", "publish", "keep", "full", "fight", "key", "cust", "copy":
 	default:
 		return false
 	}
@@ -88,6 +88,12 @@ func (a *app) social(cmd string) bool {
 			return w[i]
 		}
 		return ""
+	}
+	if w[0] == "copy" { // the button under a room code
+		if c, err := cleanCode(arg(1)); err == nil {
+			go copyText(c)
+		}
+		return true
 	}
 	switch w[0] + " " + arg(1) {
 	case "acct show":

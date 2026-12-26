@@ -277,7 +277,18 @@ func (a *app) buildSolo() error {
 	if err != nil {
 		return err
 	}
-	m := asManifest(merge(a.offlineRoster(), mine))
+	roster := a.offlineRoster()
+	for k := range mine {
+		if strings.HasPrefix(k, "chars/") { // your own fighters take the starter's place
+			for o := range roster {
+				if strings.HasPrefix(o, "chars/") {
+					delete(roster, o)
+				}
+			}
+			break
+		}
+	}
+	m := asManifest(merge(roster, mine))
 	src := func(h string) string {
 		if f := paths[h]; f != "" {
 			return f

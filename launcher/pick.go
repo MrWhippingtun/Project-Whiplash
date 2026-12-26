@@ -244,6 +244,9 @@ func (r *room) swapRosters(p *peer, host bool) error {
 		add(others, "them")
 		add(ours, "me")
 	}
+	if n := len(a.starterFighters()); len(list) > n { // the starter is only for when there is nobody else
+		list = list[n:]
+	}
 	r.roster = list
 	return nil
 }

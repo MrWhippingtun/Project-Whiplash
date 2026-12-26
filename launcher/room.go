@@ -388,7 +388,7 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 	show := func() {
 		l := []string{titles[r.mode], ""}
 		if code != "" {
-			l = append(l, "ROOM CODE:  "+code, "(copied, send it to your friends)", "")
+			l = append(l, "ROOM CODE:  "+code, "COPY CODE  (C)", "")
 		}
 		if news != "" {
 			l = append(l, news, "")
