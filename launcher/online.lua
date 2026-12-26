@@ -45,6 +45,7 @@ local function draw(lines)
 	textImgSetText(m.textinput.TextSpriteData, table.concat(lines, '\\n'))
 	textImgDraw(m.textinput.TextSpriteData)
 	main.f_preloadTick(1)
+	ui.hint = 'menu'
 	refresh()
 end
 
@@ -63,9 +64,16 @@ function start.f_selectScreen(...)
 	return origSelect(...)
 end
 
+-- The engine's own screens read (and forget) the warning first, so remember it.
+local realWarning = getSessionWarning
+function getSessionWarning(...)
+	local t = realWarning(...)
+	if t ~= nil and t ~= '' then online.warning = t end
+	return t
+end
 local function warned()
-	local t = getSessionWarning()
-	return t ~= nil and t ~= ''
+	getSessionWarning()
+	return online.warning ~= nil
 end
 
 online.send, online.state, online.draw = send, state, draw
@@ -73,7 +81,7 @@ online.send, online.state, online.draw = send, state, draw
 local function playMatch(s)
 	local host = s.role == 'host'
 	local t0 = os.time()
-	online.winner, online.played, online.single = -1, false, s.single == '1'
+	online.winner, online.played, online.single, online.warning = -1, false, s.single == '1', nil
 	online.locked = {}
 	for n in (s.locked or ''):gmatch('[^|]+') do table.insert(online.locked, n) end
 	local tagMin, tagMax = gameOption('Options.Tag.Min'), gameOption('Options.Tag.Max')
@@ -87,7 +95,9 @@ local function playMatch(s)
 	-- The engine refuses to start unless both players have the same of these, so
 	-- online matches always use the standard ones. Yours come back afterwards.
 	local mine = {}
-	for k, v in pairs({['Video.FightAspectWidth'] = -1, ['Video.FightAspectHeight'] = -1, ['Netplay.RollbackNetcode'] = true}) do
+	for k, v in pairs({['Video.FightAspectWidth'] = -1, ['Video.FightAspectHeight'] = -1, ['Netplay.RollbackNetcode'] = true,
+		-- the stock 3 seconds is too short for a PC that stops to load a big stage
+		['Netplay.Rollback.DisconnectTimeout'] = 10000, ['Netplay.Rollback.DisconnectNotifyStart'] = 2000}) do
 		mine[k] = gameOption(k)
 		modifyGameOption(k, v)
 	end
@@ -237,7 +247,7 @@ local function ask(text, default)
 	return main.f_drawInput(m.textinput.TextSpriteData, text, m, motif[main.background], m.textinput.overlay.RectData, default)
 end
 
-for item, cmd in pairs({oranked = 'ranked', okoth = 'koth', ofriend = 'friend', ocustom = 'custom', otag = 'tag'}) do
+for item, cmd in pairs({oranked = 'ranked', oquick = 'quick', okoth = 'koth', ofriend = 'friend', ocustom = 'custom', otag = 'tag'}) do
 	main.t_itemname[item] = function(t, i)
 		main.f_waitForPreloads(true)
 		online.session(cmd)
@@ -300,7 +310,7 @@ hook.add('main.menu.loop', 'online', function()
 	if main.menu.submenu.menuoffline ~= nil then
 		for i = #main.menu.items, 1, -1 do
 			local n = main.menu.items[i].itemname
-			if not (n == 'menuonline' or n == 'menuoffline' or n == 'replay' or n == 'oname' or n == 'omods' or n == 'options' or n == 'exit') then
+			if not (n == 'menuonline' or n == 'menuoffline' or n == 'replay' or n == 'oname' or n == 'ofriendlist' or n == 'omods' or n == 'options' or n == 'exit') then
 				table.remove(main.menu.items, i)
 			end
 		end

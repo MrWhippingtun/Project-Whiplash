@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,18 +23,18 @@ func (a *app) showSocial(note string) {
 	var b strings.Builder
 	c := a.account()
 	if c != nil {
-		b.WriteString("account=" + c.display() + "\npub=" + c.pub() + "\n")
+		b.WriteString("account=" + a.dispName(c) + "\nuser=" + c.Name + "\nid=" + c.display() + "\npub=" + c.pub() + "\n")
 		if a.isOwner() {
 			b.WriteString("owner=1\n")
 		}
 		var l []string
 		a.friends(c, func(m map[string]*friend) { l = friendLines(m, time.Now().Unix()) })
 		for _, x := range l {
-			b.WriteString("friend=" + x + "\n")
+			b.WriteString("friend=" + noTags(x) + "\n")
 		}
 	}
 	if note != "" {
-		b.WriteString("note=" + note + "\n")
+		b.WriteString("note=" + noTags(note) + "\n")
 	}
 	b.WriteString("end\n")
 	a.mu.Lock()
@@ -53,7 +54,7 @@ func (a *app) social(cmd string) bool {
 	w := strings.Fields(cmd)
 	online := false
 	switch w[0] {
-	case "ranked", "koth", "custom", "join":
+	case "ranked", "quick", "koth", "custom", "tag", "join":
 		online = true
 	case "friend":
 		online = len(w) == 1
@@ -91,12 +92,31 @@ func (a *app) social(cmd string) bool {
 		}
 		go func() {
 			defer signingIn.Store(false)
+			warned := ""
 			ok := askLogin(func(u, p string) error {
 				c, err := signIn(strings.TrimSpace(u), p)
 				if err != nil {
 					return err
 				}
-				return a.useAccount(c)
+				// Only cards from the last 12 hours are known, so this can warn, not forbid.
+				if warned != c.pub() {
+					l, _ := a.lookup(context.Background(), c.Name)
+					taken := len(l) > 0
+					for _, k := range l {
+						taken = taken && k.Pub != c.pub()
+					}
+					if taken {
+						warned = c.pub()
+						return errors.New("That username is taken, or the password is wrong. Change it, or press the button again to use it anyway.")
+					}
+				}
+				if old := a.account(); old == nil || old.pub() != c.pub() {
+					a.me.Disp = ""
+				}
+				err = a.useAccount(c)
+				a.saveProfile()
+				a.relisten()
+				return err
 			})
 			if ok {
 				a.showSocial("Signed in.")
@@ -104,9 +124,22 @@ func (a *app) social(cmd string) bool {
 				a.showSocial("Not signed in.")
 			}
 		}()
+	case "acct name":
+		c := a.account()
+		if c == nil {
+			a.showSocial("Sign in first.")
+		} else if s := checkName(arg(2)); s != "" {
+			a.showSocial(s)
+		} else {
+			a.me.Disp = arg(2)
+			a.me.Name = a.shown(c)
+			a.saveProfile()
+			a.showSocial("Other players now see you as " + a.me.Disp + ".")
+		}
 	case "acct logout":
 		a.endRoom()
 		a.useAccount(nil)
+		a.relisten()
 		a.showSocial("Signed out.")
 	case "publish ":
 		if err := a.publish(); err != nil {
@@ -129,7 +162,12 @@ func (a *app) social(cmd string) bool {
 func (a *app) friendCommand(me *account, what, key string) {
 	ctx := context.Background()
 	now := time.Now().Unix()
-	var x, code, note string
+	if what == "name" {
+		a.showSocial("Looking for " + cleanName(key) + "...")
+		a.showSocial(a.addByName(ctx, me, key))
+		return
+	}
+	var x, user, code, note string
 	a.friends(me, func(l map[string]*friend) {
 		if key == "" && what == "add" {
 			for k, f := range l {
@@ -142,11 +180,14 @@ func (a *app) friendCommand(me *account, what, key string) {
 		if f == nil {
 			return
 		}
-		x = f.X
+		x, user = f.X, f.User
 		switch what {
 		case "add":
 			f.Out, f.Blocked, f.Asked, f.Changed = true, false, now, now-1
-			note = "Friend request sent. They have to add you too."
+			note = "Friend request sent."
+			if f.In {
+				note = "You are now friends!"
+			}
 		case "remove":
 			f.Out, f.In, f.Blocked, f.Invite, f.Changed = false, false, false, "", now
 			note = "Removed."
@@ -175,7 +216,12 @@ func (a *app) friendCommand(me *account, what, key string) {
 		}
 	case "add":
 		if x != "" {
-			a.tell(ctx, me, x, "fadd", "")
+			if user != "" {
+				a.request(ctx, me, card{Pub: key, X: x, User: user})
+			} else {
+				a.tell(ctx, me, x, "fadd", "")
+			}
+			a.relisten()
 		}
 	case "remove":
 		if x != "" {

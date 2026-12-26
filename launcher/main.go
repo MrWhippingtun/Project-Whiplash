@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-const version = "0.4.3"
+const version = "0.5.0"
 
 //go:embed online.lua
 var luaMod string
@@ -84,10 +84,11 @@ type app struct {
 	pending  string          // online command to run once the official copy is back
 	acct     *account
 	smu      sync.Mutex // friends.json
+	unhear   func()     // restarts the live line to the notice board
 }
 
 type profile struct {
-	Name                 string
+	Name, Disp           string // Disp is what others see instead of the username
 	Rating, Wins, Losses int
 	Pending              bool // a ranked match started and never finished
 	PendingVs            int
@@ -159,13 +160,18 @@ func (a *app) set(mode string, kv map[string]string, lines ...string) {
 	a.flush()
 }
 
+// noTags hides the #TAG after names; it only matters for telling accounts apart.
+var tagShape = regexp.MustCompile(`([A-Za-z0-9_-])#[A-Z2-7]{5}\b`)
+
+func noTags(s string) string { return tagShape.ReplaceAllString(s, "$1") }
+
 func (a *app) flush() {
 	var b strings.Builder
 	for k, v := range a.st {
-		b.WriteString(k + "=" + v + "\n")
+		b.WriteString(k + "=" + noTags(v) + "\n")
 	}
 	for _, l := range a.lines {
-		b.WriteString("line=" + strings.ReplaceAll(l, "\n", " ") + "\n")
+		b.WriteString("line=" + noTags(strings.ReplaceAll(l, "\n", " ")) + "\n")
 	}
 	b.WriteString("end\n")
 	f := filepath.Join(a.dir, "save", "online", "state.txt")
@@ -498,6 +504,7 @@ func main() {
 	hideFiles(dir, *exe)
 	a.loadProfile()
 	a.loadAccount()
+	go a.stayOnline(context.Background())
 	err := a.loadOfficial()
 	if err == nil {
 		err = a.run()

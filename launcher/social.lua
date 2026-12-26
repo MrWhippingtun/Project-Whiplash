@@ -28,8 +28,8 @@ local function social()
 	for l in t:gmatch('[^\r\n]+') do
 		local k, v = l:match('^(%w+)=(.*)$')
 		if k == 'friend' then
-			local key, st, name = v:match('^(%x+)|(%a+)|(.*)$')
-			if key then table.insert(s.friends, {key = key, state = st, name = name}) end
+			local key, st, name, user = v:match('^(%x+)|(%a+)|([^|]*)|(.*)$')
+			if key then table.insert(s.friends, {key = key, state = st, name = name, user = user}) end
 		elseif k then
 			s[k] = v
 		end
@@ -89,21 +89,32 @@ local function screen(build, every, poll)
 	resetKey()
 end
 
+local function ask(text, default)
+	local m = motif[main.group]
+	local c = main.f_drawInput(m.textinput.TextSpriteData, text, m, motif[main.background], m.textinput.overlay.RectData, default)
+	return (c or ''):gsub('[\r\n%s]', '')
+end
+
 local function accountScreen()
 	send('acct show')
 	screen(function()
 		local s = social()
-		local head = {'ACCOUNT', s.account or 'Not signed in (only needed for online)'}
+		local head = {'ACCOUNT', 'Not signed in (only needed for online)'}
 		if s.account then
+			head[2] = 'Username: ' .. (s.user or '') .. '     Others see: ' .. s.account
 			-- the public key is what goes into owner.txt
 			table.insert(head, 'Key: ' .. s.pub:sub(1, 32))
 			table.insert(head, '     ' .. s.pub:sub(33))
 		end
 		table.insert(head, s.note or '')
-		local rows = {{s.account and 'SWITCH ACCOUNT' or 'SIGN IN', function()
+		local rows = {{s.account and 'SWITCH ACCOUNT' or 'SIGN IN / CREATE ACCOUNT', function()
 			send('acct login')
 		end}}
 		if s.account then
+			table.insert(rows, 1, {'CHANGE DISPLAY NAME', function()
+				local n = ask('Display name (3 to 14 letters or numbers), then ENTER.', '')
+				if n ~= '' then send('acct name ' .. n) end
+			end})
 			table.insert(rows, {'SIGN OUT', function() send('acct logout') end})
 		end
 		if s.owner then
@@ -113,7 +124,14 @@ local function accountScreen()
 	end)
 end
 
-local labels = {invite = 'invites you!', online = 'online', offline = 'offline', asked = 'request sent', wants = 'wants to be friends', met = 'played recently', blocked = 'blocked'}
+local labels = {invite = 'INVITES YOU!', online = 'online', offline = 'offline', asked = 'request sent', wants = 'wants to be friends', met = 'played recently', blocked = 'blocked'}
+
+-- join an invite, or invite somebody, and show the lobby
+local function go(cmd)
+	main.f_waitForPreloads(true)
+	online.session(cmd)
+	return true
+end
 
 local function friendScreen()
 	send('friends open')
@@ -121,35 +139,40 @@ local function friendScreen()
 		local s = social()
 		local rows = {}
 		for _, f in ipairs(s.friends) do
-			table.insert(rows, {f.name .. '  - ' .. (labels[f.state] or ''), function()
-				local go = nil
+			local who = f.name
+			if f.user ~= '' and f.user:lower() ~= f.name:lower() then who = who .. '  (@' .. f.user .. ')' end
+			table.insert(rows, {who .. '  - ' .. (labels[f.state] or ''), function()
+				-- one press does the obvious thing; everything else is in the second menu
+				if f.state == 'invite' then return go('friend join ' .. f.key) end
+				local cmd = nil
 				screen(function()
 					local opts = {}
-					local function add(label, cmd, joins)
+					local function add(label, c, starts)
 						table.insert(opts, {label, function()
-							local c = 'friend ' .. cmd .. ' ' .. f.key
-							if joins then go = c else send(c) end
+							if starts then cmd = 'friend ' .. c .. ' ' .. f.key else send('friend ' .. c .. ' ' .. f.key) end
 							return true
 						end})
 					end
-					if f.state == 'invite' then add('ACCEPT INVITE', 'join', true) end
-					if f.state == 'online' or f.state == 'offline' or f.state == 'invite' then add('INVITE TO FRIEND MATCH', 'invite', true) end
-					if f.state == 'met' or f.state == 'wants' or f.state == 'blocked' then add(f.state == 'blocked' and 'UNBLOCK AND ADD' or 'ADD FRIEND', 'add') end
+					if f.state == 'online' or f.state == 'offline' then add('INVITE TO A FIGHT', 'invite', true) end
+					if f.state == 'wants' then add('ACCEPT FRIEND REQUEST', 'add') end
+					if f.state == 'met' or f.state == 'blocked' then add(f.state == 'blocked' and 'UNBLOCK AND ADD' or 'ADD FRIEND', 'add') end
 					if f.state ~= 'met' then add('REMOVE', 'remove') end
 					if f.state ~= 'blocked' then add('BLOCK', 'block') end
-					return {f.name}, opts
+					return {who, labels[f.state] or ''}, opts
 				end)
-				if go then
-					main.f_waitForPreloads(true)
-					online.session(go) -- sends it, then shows the lobby
-					return true
-				end
+				if cmd then return go(cmd) end
 			end})
 		end
-		local head = {'FRIENDS', s.account or 'Sign in first: ACCOUNT on the main menu', s.note or ''}
-		if s.account and #rows == 0 then table.insert(head, 'Play someone online, then add them here.') end
+		if s.account then
+			table.insert(rows, {'+ ADD FRIEND BY USERNAME', function()
+				local n = ask("Your friend's username, then press ENTER.", '')
+				if n ~= '' then send('friend name ' .. n) end
+			end})
+			table.insert(rows, {'+ MAKE A ROOM WITH A CODE', function() return go('friend') end})
+		end
+		local head = {'FRIENDS', s.account and ('Your username is ' .. (s.user or '') .. '. Friends add you with it.') or 'Sign in first: ACCOUNT on the main menu', s.note or ''}
 		return head, rows
-	end, 900, 'friends poll')
+	end)
 end
 
 main.t_itemname.oname = function(t, i)
@@ -161,4 +184,34 @@ main.t_itemname.ofriends = function(t, i)
 	main.f_waitForPreloads(true)
 	friendScreen()
 	return nil
+end
+main.t_itemname.ofriendlist = main.t_itemname.ofriends
+
+-- An invite or request pops up on top of any menu.
+local tick, toastFor, seen, inviter = 0, 0, nil, nil
+function online.menuTick() -- every frame of the main menus, called by ui.lua
+	tick = tick + 1
+	if tick % 20 == 0 then
+		local s = social()
+		inviter = nil
+		for _, f in ipairs(s.friends) do
+			if f.state == 'invite' then inviter = f break end
+		end
+		if inviter == nil and s.note ~= nil and s.note ~= seen and (s.note:match('wants to be friends') or s.note:match('now your friend')) then
+			toastFor = 420
+		end
+		seen = s.note
+	end
+	toastFor = math.max(0, toastFor - 1)
+	if inviter then
+		ui.toast = inviter.name .. ' invites you to fight!   ' .. (ui.pad and 'Y' or 'TAB') .. ' = join'
+		if getKey('TAB') or ui.padY() then
+			local key = inviter.key
+			inviter, ui.toast = nil, nil
+			resetKey()
+			go('friend join ' .. key)
+		end
+	elseif toastFor > 0 then
+		ui.toast = seen
+	end
 end

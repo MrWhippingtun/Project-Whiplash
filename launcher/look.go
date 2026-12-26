@@ -23,7 +23,7 @@ var gridCells = 14
 
 // grid picks columns, rows and box size for a strip along the bottom.
 func grid(n int) (cols, rows, size int) {
-	for _, g := range [][3]int{{7, 2, 84}, {10, 2, 84}, {14, 2, 78}, {18, 2, 62}, {20, 3, 54}, {24, 4, 44}, {30, 5, 34}} {
+	for _, g := range [][3]int{{10, 2, 84}, {14, 2, 78}, {18, 2, 62}, {20, 3, 54}, {24, 4, 44}, {30, 5, 34}} {
 		cols, rows, size = g[0], g[1], g[2]
 		if n <= cols*rows {
 			return
@@ -37,7 +37,7 @@ func selectLook() map[string]string {
 	c, r, s := grid(gridCells)
 	const gap = 6
 	sc := fmt.Sprintf("%.3f,%.3f", float64(s)/100, float64(s)/100)
-	y := 508 + (200-(r*(s+gap)-gap))/2
+	y := 502 + max(0, 180-(r*(s+gap)-gap))/2
 	m := map[string]string{
 		"rows": fmt.Sprint(r), "columns": fmt.Sprint(c), "showemptyboxes": "1", "moveoveremptyboxes": "0",
 		"pos": fmt.Sprintf("%d,%d", (1280-c*(s+gap)+gap)/2, y), "cell.size": fmt.Sprintf("%d,%d", s, s), "cell.spacing": fmt.Sprint(gap),

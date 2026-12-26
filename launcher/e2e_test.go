@@ -91,18 +91,70 @@ func TestHandshakeAndFriends(t *testing.T) {
 	if v := <-got; v != apps[1].acct.display()+"<nil>" {
 		t.Fatal(v)
 	}
-	// both add each other from "played recently", then see each other
+	// both add each other from "played recently"
 	for _, a := range apps {
 		a.dir = t.TempDir()
 		os.MkdirAll(a.dir+"/save/online", 0o755)
+		go a.stayOnline(ctx)
 		a.friendCommand(a.acct, "add", "")
 	}
-	for _, a := range apps {
-		a.friendCommand(a.acct, "open", "")
+	wait(t, apps[0], "|online|bravo|bravo")
+}
+
+func wait(t *testing.T, a *app, want string) {
+	t.Helper()
+	var b []byte
+	for i := 0; i < 100; i++ {
+		b, _ = os.ReadFile(a.dir + "/save/online/social.txt")
+		if strings.Contains(string(b), want) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
-	apps[0].friendCommand(apps[0].acct, "open", "")
-	b, _ := os.ReadFile(apps[0].dir + "/save/online/social.txt")
-	if !strings.Contains(string(b), "|online|"+apps[1].acct.display()) {
-		t.Fatal(string(b))
+	t.Fatalf("no %q in\n%s", want, b)
+}
+
+// Two people who never played each other: find by username, accept, invite.
+func TestAddByUsername(t *testing.T) {
+	s := fakeBoard()
+	defer s.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var apps [2]*app
+	for i, n := range []string{"Charlie", "Delta_1"} {
+		c, _ := signIn(n, "correct horse")
+		a := &app{home: t.TempDir(), dir: t.TempDir(), board: s.URL}
+		os.MkdirAll(a.dir+"/save/online", 0o755)
+		a.useAccount(c)
+		apps[i] = a
+	}
+	x, y := apps[0], apps[1]
+	if n := x.addByName(ctx, x.acct, "delta_1"); !strings.Contains(n, "Can't find") {
+		t.Fatal(n)
+	}
+	y.social("acct name Big_D")
+	go x.stayOnline(ctx)
+	go y.stayOnline(ctx)
+	for i := 0; i < 50; i++ {
+		if l, _ := x.lookup(ctx, "DELTA_1"); len(l) == 1 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	x.friendCommand(x.acct, "name", "@delta_1")
+	wait(t, x, "|asked|Big_D|Delta_1")
+	wait(t, y, "|wants|Charlie|Charlie")
+	y.friendCommand(y.acct, "add", x.acct.pub())
+	wait(t, x, "|online|Big_D|Delta_1")
+	wait(t, y, "|online|Charlie|Charlie")
+	xk := x.acct.xkey().PublicKey().Bytes()
+	y.tell(ctx, y.acct, hexs(xk), "inv", "ABCD-2345") // to ourselves is ignored
+	yk := y.acct.xkey().PublicKey().Bytes()
+	x.tell(ctx, x.acct, hexs(yk), "inv", "ABCD-2345")
+	wait(t, y, "|invite|Charlie|Charlie")
+	// a card somebody else signed for this name is refused
+	forged := strings.Replace(x.card(x.acct), `"User":"Charlie"`, `"User":"Delta_1"`, 1)
+	if _, ok := readCard(forged); ok {
+		t.Fatal("forged card accepted")
 	}
 }

@@ -4,7 +4,6 @@ package main
 // meeting board, keyed by X25519, that only those two can read or write.
 
 import (
-	"bufio"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -12,7 +11,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -21,7 +19,7 @@ import (
 )
 
 type friend struct {
-	Name, X               string
+	Name, X, User         string
 	Out, In, Blocked      bool  // we asked, they asked
 	Met, Changed, Seen    int64 // unix seconds
 	Asked, Told, InviteAt int64
@@ -56,14 +54,14 @@ func (a *app) friends(me *account, fn func(map[string]*friend)) {
 }
 
 // met remembers an authenticated opponent so they can be added later.
-func (a *app) met(me *account, pub, x, name string) {
+func (a *app) met(me *account, pub, x, name, user string) {
 	a.friends(me, func(l map[string]*friend) {
 		f := l[pub]
 		if f == nil {
 			f = &friend{}
 			l[pub] = f
 		}
-		f.Name, f.X, f.Met = name, x, time.Now().Unix()
+		f.Name, f.X, f.User, f.Met = name, x, user, time.Now().Unix()
 		// only the latest few strangers are kept
 		var old []string
 		for k, v := range l {
@@ -150,50 +148,18 @@ func (a *app) poll(ctx context.Context, me *account) error {
 			}
 		}
 	})
-	if len(boards) == 0 {
-		return nil
-	}
-	var topics []string
-	for t := range boards {
-		topics = append(topics, t)
-	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", a.board+"/"+strings.Join(topics, ",")+"/json?poll=1&since=12h", nil)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	sc := bufio.NewScanner(res.Body)
-	sc.Buffer(nil, 64<<10)
-	type heard struct {
-		key string
-		n   note
-		t   int64
-	}
 	var all []heard
-	for sc.Scan() && len(all) < 2000 {
-		var ev struct {
-			Event, Topic, Message string
-			Time                  int64
-		}
-		if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.Event != "message" || boards[ev.Topic] == nil {
-			continue
-		}
-		b := boards[ev.Topic]
-		if n, err := b.open(ev.Message); err == nil && n.From != b.me {
-			all = append(all, heard{keys[ev.Topic], n, ev.Time})
-		}
-	}
+	err := gather(ctx, a.board, boards, "12h", false, func(h heard) { all = append(all, h) })
 	a.friends(me, func(l map[string]*friend) {
 		for _, h := range all {
-			if f := l[h.key]; f != nil {
+			if f := l[keys[h.topic]]; f != nil {
 				f.hear(h.n, h.t)
 			}
 		}
 	})
-	return sc.Err()
+	return err
 }
 
 // announce says we're online, and repeats unanswered requests. Messages are
@@ -204,7 +170,7 @@ func (a *app) announce(ctx context.Context, me *account) {
 	now := time.Now().Unix()
 	a.friends(me, func(l map[string]*friend) {
 		for _, f := range l {
-			if f.mutual() && now-f.Told > 600 {
+			if f.mutual() && f.User == "" && now-f.Told > 600 { // everyone else sees our card
 				f.Told = now
 				send = append(send, out{f.X, "here"})
 			}
@@ -221,9 +187,12 @@ func (a *app) announce(ctx context.Context, me *account) {
 	}
 }
 
-// lines is the friends screen as the game reads it: key|state|name.
+// friendLines is the friends screen as the game reads it: key|state|name|username,
+// the people you can play right now first.
 func friendLines(l map[string]*friend, now int64) []string {
+	order := map[string]int{"invite": 0, "online": 1, "wants": 2, "offline": 3, "asked": 4, "met": 5, "blocked": 6}
 	var o []string
+	rank := map[string]string{}
 	for k, f := range l {
 		s := "met"
 		switch {
@@ -240,8 +209,10 @@ func friendLines(l map[string]*friend, now int64) []string {
 		case f.In:
 			s = "wants"
 		}
-		o = append(o, k+"|"+s+"|"+f.Name)
+		x := k + "|" + s + "|" + f.Name + "|" + f.User
+		rank[x] = string(rune('0'+order[s])) + strings.ToLower(f.Name) + k
+		o = append(o, x)
 	}
-	sort.Strings(o)
+	sort.Slice(o, func(i, j int) bool { return rank[o[i]] < rank[o[j]] })
 	return o
 }

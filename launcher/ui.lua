@@ -77,9 +77,14 @@ end
 local mx, my, lefts, rights = 0, 0, nil, 0
 local moved, click, back, overRow = false, false, false, false
 local padHeld, padEdge = false, false
+local yHeld, yEdge = false, false
+ui.pad = false -- whether a controller was used last
 local function poll()
 	moved, click, back, overRow = false, false, false, false
-	local held = getJoystickKey() == 'B'
+	local joy = getJoystickKey()
+	if joy ~= '' then ui.pad = true elseif getKey() ~= '' then ui.pad = false end
+	yHeld, yEdge = joy == 'Y', joy == 'Y' and not yHeld
+	local held = joy == 'B'
 	padHeld, padEdge = held, held and not padHeld
 	local f = io.open('save/online/mouse.txt', 'r')
 	if not f then return end
@@ -90,13 +95,46 @@ local function poll()
 	if lefts then
 		moved, click, back = x ~= mx or y ~= my, l > lefts, r > rights
 	end
+	if moved or click then ui.pad = false end
 	mx, my, lefts, rights = x, y, l, r
 end
+
+-- Small boxes on top of everything: what the buttons do, and invites. Screens
+-- set ui.hint every frame they want one.
+local plate, ink
+local function overlay(text, x, y, align, r, g, b, w)
+	if not plate then
+		plate = rectNew()
+		rectSetLocalcoord(plate, 1280, 720)
+		rectSetLayerno(plate, 2)
+		ink = motif.title_info.textinput.TextSpriteData
+	end
+	rectSetColor(plate, r, g, b)
+	rectSetAlpha(plate, 190, 66)
+	rectSetWindow(plate, x, y, x + w, y + 34)
+	rectUpdate(plate)
+	rectDraw(plate)
+	textImgReset(ink)
+	textImgSetLayerno(ink, 2)
+	textImgSetPos(ink, x + 14, y + 25)
+	textImgSetScale(ink, 0.8, 0.8)
+	textImgSetText(ink, text)
+	textImgDraw(ink)
+end
+local hints = {
+	menu = {'ENTER  Select      ESC  Back      W S  or  mouse  Move', 'A  Select      B  Back      D-PAD  Move'},
+	pick = {'U I O J K L  Pick (each one is a colour)      ESC  Back      W A S D  Move', 'A X Y  Pick (each one is a colour)      B  Back      D-PAD  Move'},
+}
 local realRefresh = refresh
 function refresh(...)
+	local h = ui.hint and hints[ui.hint]
+	if h then overlay(h[ui.pad and 2 or 1], 40, 686, 1, 10, 8, 20, ui.hint == 'pick' and 760 or 560) end
+	if ui.toast then overlay(ui.toast, 700, 20, 1, 150, 30, 50, 560) end
+	ui.hint, ui.toast = nil, nil
 	realRefresh(...)
 	poll()
 end
+function ui.padY() return yEdge end
 function ui.padB() return padEdge or back end -- B on a pad, or right click
 -- For the text screens (rooms, mods, friends, account): the line under the
 -- mouse when it moved or clicked, and whether it was a click. n = lines shown.
@@ -138,7 +176,7 @@ function getInput(players, ...)
 			return true
 		end
 		-- the pad's B is also an attack button, which menus would take as "confirm"
-		if not (k == 'done' and padHeld) then table.insert(rest, keys) end
+		if not (k == 'done' and (padHeld or (yHeld and ui.toast))) then table.insert(rest, keys) end
 	end
 	if #rest == 0 then return false end
 	return realInput(players, unpack(rest))
@@ -147,6 +185,8 @@ end
 --;=== hovering over menu rows ===
 local realCalc = main.f_menuCommonCalc
 function main.f_menuCommonCalc(t, item, cursorPosY, moveTxt, sec, ...)
+	ui.hint = 'menu'
+	if online.menuTick and sec == motif[main.group] then online.menuTick() end
 	local m = sec.menu or sec
 	if (moved or click) and m.pos and m.boxcursor and m.item and m.item.spacing[2] > 0 then
 		local c = m.boxcursor.coords
@@ -166,6 +206,7 @@ end
 --;=== character select (never online: both games must see the same inputs) ===
 local realSelect = start.f_selectMenu
 function start.f_selectMenu(side, cmd, player, member, selectState)
+	ui.hint = 'pick'
 	if side ~= 1 or selectState ~= 0 or not (moved or click) or netPlay() or not start.c[player] then
 		return realSelect(side, cmd, player, member, selectState)
 	end

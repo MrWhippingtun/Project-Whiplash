@@ -34,6 +34,7 @@ type msg struct {
 	Delay   int    `json:",omitempty"` // rollback input delay for this match
 	Lines   []string
 	Text    string `json:",omitempty"` // chat
+	User    string `json:",omitempty"` // username; Name is the display name
 	Pub     string `json:",omitempty"` // account key
 	X       string `json:",omitempty"` // key for the friend topic
 	Nonce   string `json:",omitempty"`
@@ -84,7 +85,7 @@ func (a *app) serve(cmds <-chan string) {
 			continue
 		}
 		switch w[0] {
-		case "ranked", "koth", "friend", "custom", "tag", "join":
+		case "ranked", "quick", "koth", "friend", "custom", "tag", "join":
 			if a.solo { // leave the offline mod copy first, then carry on
 				a.pending = c
 				a.swap("official")
@@ -142,7 +143,7 @@ func (r *room) start(code string) {
 	switch r.mode {
 	case "join":
 		err = r.join(code)
-	case "ranked":
+	case "ranked", "quick":
 		err = r.ranked()
 	default:
 		err = r.host()
@@ -187,7 +188,7 @@ func (r *room) greet(p *peer, mode string) (msg, error) {
 		return m, errors.New("Sign in first to play online.")
 	}
 	hi := r.a.hello(mode)
-	hi.Pub, hi.X, hi.Nonce = me.pub(), hex.EncodeToString(me.xkey().PublicKey().Bytes()), nonce()
+	hi.User, hi.Pub, hi.X, hi.Nonce = me.Name, me.pub(), hex.EncodeToString(me.xkey().PublicKey().Bytes()), nonce()
 	if err := sendMsg(p, hi); err != nil {
 		return m, err
 	}
@@ -224,7 +225,7 @@ func cleanText(s string) string {
 	return s[:min(len(s), 200)]
 }
 
-var titles = map[string]string{"friend": "FRIEND MATCH", "koth": "KING OF THE HILL", "custom": "CUSTOM CHARACTERS", "ranked": "RANKED", "tag": "2V2 TAG TEAM"}
+var titles = map[string]string{"friend": "FRIEND MATCH", "koth": "KING OF THE HILL", "custom": "CUSTOM CHARACTERS", "ranked": "RANKED", "quick": "RANDOM MATCH", "tag": "2V2 TAG TEAM"}
 
 // pump forwards a peer's lobby messages into ch, and "stop" when it's gone.
 func pump(ctx context.Context, m *member, ch chan msg) {
@@ -488,10 +489,8 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 			line = append(line, m)
 			news = m.name + " joined."
 			go pump(r.ctx, m, all)
-			if r.mode == "koth" {
-				m.ready = true
-				me.ready = true
-			}
+			// nobody has to press ready for the first fight
+			m.ready, me.ready = true, true
 		case m := <-r.in:
 			m.private = me
 			if m.T == "chat" {
@@ -594,6 +593,8 @@ func noCount(a, b string) string {
 		return "The two games lost each other. Press ENTER to try again."
 	case has("draw"):
 		return "It's a draw!"
+	case a == "left" && b == "left":
+		return "The connection dropped. Press ENTER to try again."
 	case has("quit"):
 		return "Someone left before the fight ended."
 	}
@@ -602,7 +603,7 @@ func noCount(a, b string) string {
 
 func (r *room) localPlay(m msg) {
 	single := "0"
-	if m.Mode == "koth" || m.Mode == "ranked" {
+	if m.Mode == "koth" || m.Mode == "ranked" || m.Mode == "quick" {
 		single = "1"
 	}
 	role := "guest"
@@ -633,7 +634,7 @@ func (r *room) join(code string) error {
 		return err
 	}
 	r.mode = h.Mode
-	if titles[r.mode] == "" || r.mode == "ranked" {
+	if titles[r.mode] == "" || r.mode == "ranked" || r.mode == "quick" {
 		return errors.New("That room isn't one you can join.")
 	}
 	r.say(titles[r.mode], "", "Joined "+h.Name+"'s room!", "", "Press ENTER or START when you're ready.")
@@ -701,7 +702,7 @@ func (r *room) join(code string) error {
 	}
 }
 
-// ranked pairs strangers who have the exact same game. The public queue only
+// ranked (and random match, which has no rating) pairs strangers who have the exact same game. The public queue only
 // ever shows a random id and a one-time key, never an address.
 func (r *room) ranked() error {
 	key, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -709,12 +710,16 @@ func (r *room) ranked() error {
 		return err
 	}
 	pub := hex.EncodeToString(key.PublicKey().Bytes())
-	b, err := newBoard(r.a.board, "ranked-queue-"+r.a.fp)
+	b, err := newBoard(r.a.board, r.mode+"-queue-"+r.a.fp)
 	if err != nil {
 		return err
 	}
 	t0 := time.Now()
 	show := func() {
+		if r.mode == "quick" {
+			r.say(titles[r.mode], "", fmt.Sprintf("Looking for someone to fight...  %d:%02d", int(time.Since(t0).Minutes()), int(time.Since(t0).Seconds())%60), "", "ESC = stop looking")
+			return
+		}
 		r.say("RANKED", "", fmt.Sprintf("%s   Rating %d   Wins %d   Losses %d", r.a.me.Name, r.a.me.Rating, r.a.me.Wins, r.a.me.Losses), "", fmt.Sprintf("Looking for an opponent...  %d:%02d", int(time.Since(t0).Minutes()), int(time.Since(t0).Seconds())%60), "", "ESC = stop looking")
 	}
 	show()
@@ -793,7 +798,7 @@ func (r *room) ranked() error {
 	if err != nil {
 		return err
 	}
-	r.say("RANKED", "", "Opponent found! Connecting...")
+	r.say(titles[r.mode], "", "Opponent found! Connecting...")
 	var p *peer
 	if host {
 		c, stop := context.WithTimeout(r.ctx, 70*time.Second)
@@ -810,11 +815,11 @@ func (r *room) ranked() error {
 		return err
 	}
 	defer p.kill()
-	h, err := r.greet(p, "ranked")
+	h, err := r.greet(p, r.mode)
 	if err != nil {
 		return err
 	}
-	if h.Mode != "ranked" {
+	if h.Mode != r.mode {
 		return errors.New("Couldn't start that match. Try again.")
 	}
 	t, err := startTunnel(p, host)
@@ -822,8 +827,11 @@ func (r *room) ranked() error {
 		return errors.New("Close other copies of the game first.")
 	}
 	defer t.stop()
-	r.a.me.Pending, r.a.me.PendingVs = true, h.Rating
-	r.a.saveProfile()
+	rated := r.mode == "ranked"
+	if rated {
+		r.a.me.Pending, r.a.me.PendingVs = true, h.Rating
+		r.a.saveProfile()
+	}
 	opp := &member{p: p, name: h.Name, rating: h.Rating}
 	all := make(chan msg, 8)
 	go pump(r.ctx, opp, all)
@@ -831,13 +839,19 @@ func (r *room) ranked() error {
 	if host {
 		role = "host"
 	}
-	r.localPlay(msg{T: "play", N: 1, Mode: "ranked", Delay: frameDelay(p), Role: role, Vs: fmt.Sprintf("%s %d", h.Name, h.Rating)})
+	vs := h.Name
+	if rated {
+		vs = fmt.Sprintf("%s %d", h.Name, h.Rating)
+	}
+	r.localPlay(msg{T: "play", N: 1, Mode: r.mode, Delay: frameDelay(p), Role: role, Vs: vs})
 	mine, theirs := "", ""
 	var limit <-chan time.Time
 	for mine == "" || theirs == "" {
 		select {
 		case <-r.ctx.Done(): // left on purpose
-			r.a.rate(false, h.Rating)
+			if rated {
+				r.a.rate(false, h.Rating)
+			}
 			return nil
 		case m := <-r.in:
 			if m.T == "chat" {
@@ -861,7 +875,11 @@ func (r *room) ranked() error {
 		}
 	}
 	p.ctl.drain(time.Second)
-	switch winner(mine, theirs) {
+	w := winner(mine, theirs)
+	if !rated {
+		return errors.New(map[int]string{1: "YOU WIN!", 2: h.Name + " won.", 0: noCount(mine, theirs)}[w])
+	}
+	switch w {
 	case 1:
 		d := r.a.rate(true, h.Rating)
 		return fmt.Errorf("YOU WIN!\n\nRating %d  (%+d)", r.a.me.Rating, d)

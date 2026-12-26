@@ -21,6 +21,8 @@ Make an account first (ACCOUNT in the menu). There is no password recovery.
 
 - **Ranked**, **King of the Hill** and **Friend Match** use the built-in roster. In Friend Match you can also use a custom character if you both have it.
 - **2v2 Tag Team:** two players, each with a team of two.
+- **Random Match:** fight anyone who is also looking, no rating.
+- **Friends:** add people by username, then invite them. They get a pop-up and join with one button.
 - **Custom Characters:** your friend downloads the characters you added when they join.
 
 ## Adding characters

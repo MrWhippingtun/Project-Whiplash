@@ -68,6 +68,11 @@ func tagOf(pub []byte) string {
 
 func (c *account) display() string { return c.Name + "#" + tagOf(c.key.Public().(ed25519.PublicKey)) }
 
+// shown is our name as other players see it.
+func (a *app) shown(c *account) string {
+	return a.dispName(c) + "#" + tagOf(c.key.Public().(ed25519.PublicKey))
+}
+
 // xkey is the key friends use to make a private topic with us.
 func (c *account) xkey() *ecdh.PrivateKey {
 	h := sha256.Sum256(append([]byte("whiplash-x25519|"), c.key.Seed()...))
@@ -88,14 +93,14 @@ func (a *app) useAccount(c *account) error {
 	defer a.mu.Unlock()
 	a.acct = c
 	if c == nil {
-		a.me.Name = "Player"
+		a.me.Name, a.me.Disp = "Player", ""
 		err := os.Remove(f)
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return err
 	}
-	a.me.Name = c.display()
+	a.me.Name = a.shown(c)
 	sealed, err := protect(c.key.Seed())
 	if err != nil {
 		return err
@@ -126,7 +131,7 @@ func (a *app) loadAccount() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.acct = &account{Name: s.Name, key: ed25519.NewKeyFromSeed(seed)}
-	a.me.Name = a.acct.display()
+	a.me.Name = a.shown(a.acct)
 }
 
 // proof is what a signature in the handshake covers: who is talking over which
@@ -188,6 +193,10 @@ func (r *room) authenticate(p *peer, me *account, mine, theirs msg) (string, err
 		return "", errors.New("Both players are signed in to the same account.")
 	}
 	name := showName(theirs.Name, tagOf(k))
-	r.a.met(me, theirs.Pub, theirs.X, name)
+	user := theirs.User
+	if checkName(user) != "" {
+		user = ""
+	}
+	r.a.met(me, theirs.Pub, theirs.X, name, user)
 	return name, nil
 }

@@ -573,7 +573,7 @@ func menuFor(phone bool) string {
 	}
 	var o []string
 	for _, l := range strings.Split(menuLines, "\n") {
-		if !strings.Contains(l, "menuonline") && !strings.Contains(l, ".oname") && !strings.Contains(l, "mods =") {
+		if !strings.Contains(l, "menuonline") && !strings.Contains(l, ".oname") && !strings.Contains(l, "ofriendlist") && !strings.Contains(l, "mods =") {
 			o = append(o, l)
 		}
 	}
@@ -582,13 +582,13 @@ func menuFor(phone bool) string {
 
 const menuLines = `
 menu.itemname.menuonline = PLAY ONLINE
+menu.itemname.menuonline.oquick = RANDOM MATCH
 menu.itemname.menuonline.oranked = RANKED
+menu.itemname.menuonline.ofriends = PLAY WITH A FRIEND
 menu.itemname.menuonline.okoth = KING OF THE HILL
-menu.itemname.menuonline.ofriend = FRIEND MATCH
 menu.itemname.menuonline.otag = 2V2 TAG TEAM
 menu.itemname.menuonline.ocustom = CUSTOM CHARACTERS
 menu.itemname.menuonline.ojoin = JOIN WITH CODE
-menu.itemname.menuonline.ofriends = FRIENDS
 menu.itemname.menuonline.back = BACK
 menu.itemname.menuoffline = PLAY OFFLINE
 menu.itemname.menuoffline.arcade = ARCADE
@@ -599,9 +599,10 @@ menu.itemname.menuoffline.training = TRAINING
 menu.itemname.menuoffline.survival = SURVIVAL
 menu.itemname.menuoffline.timeattack = TIME ATTACK
 menu.itemname.menuoffline.watch = WATCH CPU MATCH
+menu.itemname.menuoffline.replay = REPLAYS
 menu.itemname.menuoffline.back = BACK
+menu.itemname.ofriendlist = FRIENDS
 menu.itemname.omods = MODS
-menu.itemname.replay = REPLAYS
 menu.itemname.oname = ACCOUNT
 menu.itemname.options = SETTINGS
 menu.itemname.exit = QUIT
