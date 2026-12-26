@@ -410,7 +410,7 @@ func TestAdded(t *testing.T) {
 func TestStartersAlwaysThere(t *testing.T) {
 	dir := t.TempDir()
 	a := &app{base: dir, home: filepath.Join(dir, "online_play"), official: manifest{"chars/kfm/kfm.def": {P: "chars/kfm/kfm.def", H: h1}, "data/x": {P: "data/x", H: h1}}, offPath: map[string]string{}}
-	os.MkdirAll(filepath.Join(dir, "chars", "kfm"), 0o755) // the other three were deleted
+	os.MkdirAll(filepath.Join(dir, "chars", "kfm720"), 0o755)
 	if err := a.addStarters(); err != nil {
 		t.Fatal(err)
 	}
@@ -432,11 +432,11 @@ func TestStartersAlwaysThere(t *testing.T) {
 				off++
 			}
 		}
-		if n == 0 || (off > 0) != (k == "chars/kfm") {
+		if (n > 0) != (k == "chars/kfm720") || (off > 0) != (n > 0) {
 			t.Fatal(k, n, off)
 		}
 	}
-	if a.official["chars/kfm/kfm.def"].H == h1 {
+	if _, old := a.official["chars/kfm/kfm.def"]; old || a.official["chars/kfm720/kfm720.def"].H == h1 {
 		t.Fatal("a changed starter was used online")
 	}
 }
@@ -447,7 +447,7 @@ func TestIcons(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := a.starterFighters()
-	if len(l) != 4 {
+	if len(l) != 1 {
 		t.Fatal(len(l))
 	}
 	for _, f := range l {

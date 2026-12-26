@@ -92,8 +92,8 @@ func (a *app) serve(cmds <-chan string) {
 			continue
 		}
 		switch w[0] {
-		case "ranked", "quick", "koth", "friend", "custom", "tag", "join":
-			if a.solo && (w[0] == "koth" || w[0] == "tag") { // leave the offline mod copy first, then carry on
+		case "ranked", "quick", "koth", "friend", "custom", "tag", "tagq", "bots", "botsq", "join":
+			if a.solo && (w[0] == "koth" || team(w[0])) { // leave the offline mod copy first, then carry on
 				a.pending = c
 				a.swap("official")
 				continue
@@ -154,7 +154,7 @@ func (r *room) start(code string) {
 		err = r.join(code)
 	case "look":
 		err = r.visit(code)
-	case "ranked", "quick":
+	case "ranked", "quick", "tagq", "botsq":
 		err = r.ranked()
 	default:
 		err = r.host()
@@ -244,7 +244,21 @@ func cleanText(s string) string {
 	return s[:min(len(s), 200)]
 }
 
-var titles = map[string]string{"friend": "FRIEND MATCH", "koth": "KING OF THE HILL", "custom": "CUSTOM CHARACTERS", "ranked": "RANKED", "quick": "RANDOM MATCH", "tag": "2V2 TAG TEAM"}
+var titles = map[string]string{"friend": "FRIEND MATCH", "koth": "KING OF THE HILL", "custom": "CUSTOM CHARACTERS", "ranked": "RANKED", "quick": "RANDOM MATCH", "tag": "2V2 VS PLAYERS", "tagq": "2V2 VS PLAYERS", "bots": "2V2 VS BOTS", "botsq": "2V2 VS BOTS"}
+
+// team modes pick two fighters a side on the game's own character select.
+func team(mode string) bool { return strings.HasPrefix(mode, "tag") || strings.HasPrefix(mode, "bots") }
+
+// botNews is the result when both players fought the computer.
+func botNews(a, b string) string {
+	if a == "win" && b == "win" {
+		return "You two beat the bots!"
+	}
+	if a == "loss" && b == "loss" {
+		return "The bots won. Try again!"
+	}
+	return noCount(a, b)
+}
 
 // pump forwards a peer's lobby messages into ch, and "stop" when it's gone.
 func pump(ctx context.Context, m *member, ch chan msg) {
@@ -477,6 +491,9 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 		x, y := a, b
 		a, b, deadline = nil, nil, nil
 		news = noCount(ra, rb)
+		if r.mode == "bots" {
+			news = botNews(ra, rb)
+		}
 		if w != 0 {
 			win, lose := x, y
 			if w == 2 {
@@ -514,7 +531,7 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 					return err
 				}
 				m.p.files = make(chan frame, 64)
-			} else if r.mode == "tag" {
+			} else if team(r.mode) {
 				r.say(titles[r.mode], "", m.name+" joined!", "Checking characters...")
 				both, err := r.a.prepareShared(m.p, true)
 				if err != nil {
@@ -643,7 +660,7 @@ func noCount(a, b string) string {
 
 func (r *room) localPlay(m msg) {
 	single := "0"
-	if m.Mode == "koth" || m.Mode == "ranked" || m.Mode == "quick" {
+	if m.Mode == "koth" || m.Mode == "ranked" || m.Mode == "quick" || strings.HasPrefix(m.Mode, "bots") || m.Mode == "tagq" {
 		single = "1"
 	}
 	role := "guest"
@@ -681,7 +698,7 @@ func (r *room) join(code string) error {
 		return err
 	}
 	r.mode = h.Mode
-	if titles[r.mode] == "" || r.mode == "ranked" || r.mode == "quick" {
+	if titles[r.mode] == "" || r.mode == "ranked" || r.mode == "quick" || strings.HasSuffix(r.mode, "q") {
 		return errors.New("That room isn't one you can join.")
 	}
 	r.say(titles[r.mode], "", "Joined "+h.Name+"'s room!", "", "Getting ready...")
@@ -776,8 +793,8 @@ func (r *room) ranked() error {
 	}
 	t0 := time.Now()
 	show := func() {
-		if r.mode == "quick" {
-			r.say(titles[r.mode], "", fmt.Sprintf("Looking for someone to fight...  %d:%02d", int(time.Since(t0).Minutes()), int(time.Since(t0).Seconds())%60), "", "ESC = stop looking")
+		if r.mode != "ranked" {
+			r.say(titles[r.mode], "", fmt.Sprintf("Looking for another player...  %d:%02d", int(time.Since(t0).Minutes()), int(time.Since(t0).Seconds())%60), "", "ESC = stop looking")
 			return
 		}
 		r.say("RANKED", "", fmt.Sprintf("%s   Rating %d   Wins %d   Losses %d", r.a.me.Name, r.a.me.Rating, r.a.me.Wins, r.a.me.Losses), "", fmt.Sprintf("Looking for an opponent...  %d:%02d", int(time.Since(t0).Minutes()), int(time.Since(t0).Seconds())%60), "", "ESC = stop looking")
@@ -858,7 +875,7 @@ func (r *room) ranked() error {
 	if err != nil {
 		return err
 	}
-	r.say(titles[r.mode], "", "Opponent found! Connecting...")
+	r.say(titles[r.mode], "", "Found someone! Connecting...")
 	var p *peer
 	if host {
 		c, stop := context.WithTimeout(r.ctx, 70*time.Second)
@@ -890,7 +907,9 @@ func (r *room) ranked() error {
 		sendMsg(p, msg{T: "stop"})
 		p.ctl.drain(300 * time.Millisecond)
 	}()
-	if ok, err := r.choose(p, h.Name, host, "", all); !ok {
+	if team(r.mode) {
+		// they pick inside the game
+	} else if ok, err := r.choose(p, h.Name, host, "", all); !ok {
 		if err != nil || r.ctx.Err() != nil {
 			return err
 		}
@@ -947,6 +966,9 @@ func (r *room) ranked() error {
 	}
 	p.ctl.drain(time.Second)
 	w := winner(mine, theirs)
+	if r.mode == "botsq" {
+		return errors.New(botNews(mine, theirs))
+	}
 	if !rated {
 		return errors.New(map[int]string{1: "YOU WIN!", 2: h.Name + " won.", 0: noCount(mine, theirs)}[w])
 	}

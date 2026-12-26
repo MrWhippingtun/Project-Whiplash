@@ -427,6 +427,16 @@ func selectPath(motif string, v fileView) string {
 
 // menuEdit gives the stock screenpack a proper game menu. Other screenpacks get
 // the online items added through external/mods/+system.def instead.
+// The offline pause menu, in plain words.
+const pauseLines = `menu.itemname.back = RESUME
+menu.itemname.menuinput = CHANGE CONTROLS
+menu.itemname.menuinput.keyboard = KEYBOARD
+menu.itemname.menuinput.gamepad = CONTROLLER
+menu.itemname.menuinput.back = BACK
+menu.itemname.commandlist = MOVE LIST
+menu.itemname.characterchange = CHANGE CHARACTER
+menu.itemname.exit = LEAVE MATCH`
+
 func menuEdit(p string, b []byte) []byte {
 	if p == "data/fight.def" { // health bar lettering in the game's own font
 		return []byte(strings.NewReplacer("ikemen1/fonts/Menu2Small.def", "game-bar.def", "ikemen1/fonts/Pixel.def", "game-tiny.def").Replace(string(b)))
@@ -443,6 +453,9 @@ func menuEdit(p string, b []byte) []byte {
 			o = append(o, l)
 			if strings.HasPrefix(sec, "[option info]") {
 				o = append(o, strings.Split(strings.TrimSpace(optionMenu), "\n")...)
+			}
+			if strings.HasPrefix(sec, "[pause menu]") {
+				o = append(o, strings.Split(pauseLines, "\n")...)
 			}
 			continue
 		}
@@ -586,7 +599,14 @@ menu.itemname.menuonline.oquick = RANDOM MATCH
 menu.itemname.menuonline.oranked = RANKED
 menu.itemname.menuonline.ofriends = PLAY WITH A FRIEND
 menu.itemname.menuonline.okoth = KING OF THE HILL
-menu.itemname.menuonline.otag = 2V2 TAG TEAM
+menu.itemname.menuonline.menutwo = 2V2 VS PLAYERS
+menu.itemname.menuonline.menutwo.otagq = FIND A MATCH
+menu.itemname.menuonline.menutwo.otag = ROOM WITH A CODE
+menu.itemname.menuonline.menutwo.back = BACK
+menu.itemname.menuonline.menubots = 2V2 VS BOTS
+menu.itemname.menuonline.menubots.obotsq = FIND A PARTNER
+menu.itemname.menuonline.menubots.obots = ROOM WITH A CODE
+menu.itemname.menuonline.menubots.back = BACK
 menu.itemname.menuonline.ocustom = CUSTOM CHARACTERS
 menu.itemname.menuonline.ojoin = JOIN WITH CODE
 menu.itemname.menuonline.back = BACK

@@ -57,7 +57,7 @@ func (a *app) social(cmd string) bool {
 	w := strings.Fields(cmd)
 	online := false
 	switch w[0] {
-	case "ranked", "quick", "koth", "custom", "tag", "join":
+	case "ranked", "quick", "koth", "custom", "tag", "tagq", "bots", "botsq", "join":
 		online = true
 	case "friend":
 		online = len(w) == 1

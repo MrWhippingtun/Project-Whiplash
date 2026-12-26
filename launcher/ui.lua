@@ -284,3 +284,19 @@ function getLastInputController()
 	if n < 1 then return 1 end
 	return n
 end
+
+-- The engine forgets keys changed in the pause menu. Save them, and tell the
+-- launcher, which puts them into every copy of the game.
+local realPause = menu.f_run
+function menu.f_run()
+	local cfg = menu.itemname == 'keyboard' or menu.itemname == 'gamepad'
+	local active = realPause()
+	if cfg and menu.itemname == '' and options.modified then
+		options.f_saveCfg(false)
+		options.modified = false
+		for _, k in ipairs({'up', 'down', 'left', 'right', 'a', 'b', 'c', 'x', 'y', 'z', 'start'}) do
+			online.send('key ' .. k .. ' ' .. gameOption('Keys_P1.' .. k))
+		end
+	end
+	return active
+end

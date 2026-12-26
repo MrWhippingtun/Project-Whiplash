@@ -57,12 +57,12 @@ func TestPickAndLoad(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, who := range [][]string{{"Shadow", "Extra1"}, {"Ghost", "Extra2"}}[i] {
-			for _, f := range []string{"kfm.sff", "kfm.cmd", "kfm.air"} {
-				b, _ := os.ReadFile(filepath.Join(a.home, "starters", "chars", "kfm", f))
+			for _, f := range []string{"kfm720.sff", "kfm720.cmd", "kfm720.air"} {
+				b, _ := os.ReadFile(filepath.Join(a.home, "starters", "chars", "kfm720", f))
 				os.MkdirAll(filepath.Join(a.base, "chars", who), 0o755)
 				os.WriteFile(filepath.Join(a.base, "chars", who, f), append(b, who...), 0o644)
 			}
-			os.WriteFile(filepath.Join(a.base, "chars", who, who+".def"), []byte("[Info]\nname=\""+who+"\"\n[Files]\ncmd=kfm.cmd\nsprite=kfm.sff\nanim=kfm.air\n"), 0o644)
+			os.WriteFile(filepath.Join(a.base, "chars", who, who+".def"), []byte("[Info]\nname=\""+who+"\"\n[Files]\ncmd=kfm720.cmd\nsprite=kfm720.sff\nanim=kfm720.air\n"), 0o644)
 		}
 		apps[i] = a
 	}
@@ -82,7 +82,7 @@ func TestPickAndLoad(t *testing.T) {
 	for _, a := range apps {
 		st := seen(t, a, "mode=play", "char1=_pick/"+ghost+"/Ghost.def", "char2=_pick/"+shadow+"/Shadow.def", "pal1=2", "pal2=3", "stage=stages/stage0.def", "name1=Echo", "name2=Foxtrot")
 		_ = st
-		for _, f := range []string{ghost + "/kfm.sff", shadow + "/kfm.cmd"} {
+		for _, f := range []string{ghost + "/kfm720.sff", shadow + "/kfm720.cmd"} {
 			if !exists(filepath.Join(a.dir, "chars", "_pick", f)) {
 				t.Fatal("not installed", f)
 			}
@@ -91,12 +91,12 @@ func TestPickAndLoad(t *testing.T) {
 	if !exists(filepath.Join(y.base, "chars", "Shadow", "Shadow.def")) || exists(filepath.Join(x.base, "chars", "Ghost")) {
 		t.Fatal("saving friends' characters ignored the setting")
 	}
-	extra, _ := hashFile(filepath.Join(x.base, "chars", "Extra1", "kfm.cmd"))
+	extra, _ := hashFile(filepath.Join(x.base, "chars", "Extra1", "kfm720.cmd"))
 	if exists(y.cached(extra)) {
 		t.Fatal("downloaded a character nobody picked")
 	}
 	// the result brings both back to picking
-	n := atoi(strings.Split(strings.Split(seen(t, x, "mode=play"), "\nn=")[1], "\n")[0])
+	n := atoi(strings.Split(strings.Split("\n"+seen(t, x, "mode=play"), "\nn=")[1], "\n")[0])
 	x.room.in <- msg{T: "result", N: n, R: "win"}
 	y.room.in <- msg{T: "result", N: n, R: "loss"}
 	seen(t, x, "mode=pick", "news=Echo beat Foxtrot!")

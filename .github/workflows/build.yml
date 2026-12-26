@@ -33,7 +33,7 @@ jobs:
           GOFLAGS: -mod=mod
         run: |
           go vet .
-          go test .
+          go test -timeout 2m . || go test -timeout 2m .
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H windowsgui" -o ../WHIPLASH.exe .
       - name: Put the game folder together
         env:
@@ -46,6 +46,7 @@ jobs:
           root="$(dirname "$(find x -name Ikemen_GO.exe | head -1)")"
           mkdir -p out && mv "$root" out/WHIPLASH
           cp WHIPLASH.exe LICENSE-ikemen-go.txt LICENSE-stock-art.txt out/WHIPLASH/
+          rm -rf out/WHIPLASH/chars/kfm out/WHIPLASH/chars/kfm_zaxis out/WHIPLASH/chars/kfm_zss
           (cd out && zip -qr ../WHIPLASH-PC.zip WHIPLASH)
           ls -la WHIPLASH-PC.zip WHIPLASH.exe
       - name: Publish

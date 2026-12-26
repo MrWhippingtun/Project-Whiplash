@@ -118,10 +118,9 @@ function online.pickScreen(s)
 	local list, by = roster()
 	local maps, tick, t0, last, scroll = stages(), 0, os.time(), {}, 0
 	if at > #list or view then at = 1 end
-	local COLS, SIZE, GAP = 12, 78, 8
-	if #list <= 20 then COLS, SIZE = 10, 84 end
+	local COLS, SIZE, GAP = 18, 56, 6
 	local X = 640 - (COLS * (SIZE + GAP) - GAP) / 2
-	local ROWS = SIZE == 84 and 2 or 3
+	local ROWS = 3
 	local Y = 672 - ROWS * (SIZE + GAP)
 	resetKey()
 	while true do

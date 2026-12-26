@@ -113,17 +113,37 @@ function launchFight(data)
 	return origLaunch(data)
 end
 
+-- The two players fight side by side against two computer fighters.
+local realRoster = start.f_makeRoster
+local function botMatch()
+	main.coop, main.makeRoster, main.exitSelect = true, true, true
+	main.cpuSide = {false, true}
+	main.selectMenu[2] = false
+	main.orderSelect = {false, false}
+	main.numSimul = {2, 2}
+	for side = 1, 2 do
+		main.teamMenu[side].single, main.teamMenu[side].tag, main.teamMenu[side].turns = false, false, false
+		main.teamMenu[side].simul = true
+	end
+	start.f_makeRoster = function()
+		local t = main.t_randomChars
+		return {{t[math.random(1, #t)], t[math.random(1, #t)]}}
+	end
+end
+
 local function playMatch(s)
 	local host = s.role == 'host'
 	local t0 = os.time()
 	online.winner, online.played, online.single, online.warning = -1, false, s.single == '1', nil
 	online.names = (s.name1 or '') ~= '' and {s.name1, s.name2 or ''} or nil
+	if online.names and (s.kind == 'bots' or s.kind == 'botsq') then online.names = {s.name1 .. ' & ' .. (s.name2 or ''), 'BOTS'} end
 	online.picked = pickedFight(s)
 	if online.picked then motif.vs_screen.time = 150 end -- they already saw who it is
 	online.locked = {}
 	for n in (s.locked or ''):gmatch('[^|]+') do table.insert(online.locked, n) end
 	local tagMin, tagMax = gameOption('Options.Tag.Min'), gameOption('Options.Tag.Max')
-	if s.kind == 'tag' then
+	local bots, team = s.kind == 'bots' or s.kind == 'botsq', s.kind ~= nil and s.kind:match('^tag') or s.kind ~= nil and s.kind:match('^bots')
+	if team then
 		modifyGameOption('Options.Tag.Min', 2)
 		modifyGameOption('Options.Tag.Max', 2)
 	end
@@ -186,7 +206,8 @@ local function playMatch(s)
 				main.teamMenu[side].turns = false
 				main.teamMenu[side].single = true
 			end
-			if s.kind == 'tag' then -- 2v2: each player runs a team of two
+			if bots then botMatch()
+			elseif team then -- 2v2: each player runs a team of two
 				for side = 1, 2 do
 					main.teamMenu[side].single = false
 					main.teamMenu[side].simul = false
@@ -198,13 +219,14 @@ local function playMatch(s)
 			online.chatStart()
 			f()
 			online.fighting = false
+			start.f_makeRoster = realRoster
 			online.chatReset()
 			main.f_default()
 		end
 	end
 	local r
 	if online.winner == 1 or online.winner == 2 then
-		r = ((online.winner == 1) == host) and 'win' or 'loss'
+		r = ((online.winner == 1) == (host or bots)) and 'win' or 'loss'
 	elseif online.winner == 0 then
 		r = 'draw'
 	else -- nobody finished: whoever got disconnected on didn't quit
@@ -327,7 +349,7 @@ function online.ask(title, note, default)
 end
 local ask = online.ask
 
-for item, cmd in pairs({oranked = 'ranked', oquick = 'quick', okoth = 'koth', ofriend = 'friend', ocustom = 'custom', otag = 'tag'}) do
+for item, cmd in pairs({oranked = 'ranked', oquick = 'quick', okoth = 'koth', ofriend = 'friend', ocustom = 'custom', otag = 'tag', otagq = 'tagq', obots = 'bots', obotsq = 'botsq'}) do
 	main.t_itemname[item] = function(t, i)
 		main.f_waitForPreloads(true)
 		online.session(cmd)
