@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,7 @@ func (a *app) showSocial(note string) {
 			b.WriteString("friend=" + noTags(x) + "\n")
 		}
 	}
+	fmt.Fprintf(&b, "boss=%d\n", a.me.Boss)
 	if a.me.Keep {
 		b.WriteString("keep=1\n")
 	}
@@ -57,11 +59,11 @@ func (a *app) social(cmd string) bool {
 	w := strings.Fields(cmd)
 	online := false
 	switch w[0] {
-	case "ranked", "quick", "koth", "custom", "tag", "tagq", "bots", "botsq", "join":
+	case "ranked", "quick", "koth", "custom", "tag", "tagq", "bots", "botsq", "duo", "duoq", "boss", "bossq", "join":
 		online = true
 	case "friend":
 		online = len(w) == 1
-	case "acct", "friends", "publish", "keep", "full", "fight", "key", "copy":
+	case "acct", "friends", "publish", "keep", "full", "fight", "key", "copy", "bosswin":
 	default:
 		return false
 	}
@@ -87,6 +89,12 @@ func (a *app) social(cmd string) bool {
 			return w[i]
 		}
 		return ""
+	}
+	if w[0] == "bosswin" {
+		a.me.Boss++
+		a.saveProfile()
+		a.showSocial("")
+		return true
 	}
 	if w[0] == "copy" { // the button under a room code
 		if c, err := cleanCode(arg(1)); err == nil {
@@ -147,7 +155,7 @@ func (a *app) social(cmd string) bool {
 			a.saveProfile()
 			a.showSocial("Other players now see you as " + a.me.Disp + ".")
 		}
-	case "key up", "key down", "key left", "key right", "key a", "key b", "key c", "key x", "key y", "key z", "key start":
+	case "key up", "key down", "key left", "key right", "key a", "key b", "key c", "key x", "key y", "key z", "key start", "key w":
 		if len(arg(2)) < 1 || len(arg(2)) > 20 {
 			break
 		}

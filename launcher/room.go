@@ -47,6 +47,7 @@ type msg struct {
 	Pal2    int    `json:",omitempty"`
 	Duel    [2]pick
 	Bots    [2]string // the computer's team
+	Powers  string    `json:",omitempty"` // the boss's powers, one digit each
 	private *member
 }
 
@@ -102,7 +103,7 @@ func (a *app) serve(cmds <-chan string) {
 			continue
 		}
 		switch w[0] {
-		case "ranked", "quick", "koth", "friend", "custom", "tag", "tagq", "bots", "botsq", "join":
+		case "ranked", "quick", "koth", "friend", "custom", "tag", "tagq", "bots", "botsq", "duo", "duoq", "boss", "bossq", "join":
 			code := ""
 			if w[0] == "join" {
 				code = strings.TrimSpace(strings.TrimPrefix(c, "join"))
@@ -158,7 +159,7 @@ func (r *room) start(code string) {
 		err = r.join(code)
 	case "look":
 		err = r.visit(code)
-	case "ranked", "quick", "tagq", "botsq":
+	case "ranked", "quick", "tagq", "botsq", "duoq", "bossq":
 		err = r.ranked()
 	default:
 		err = r.host()
@@ -248,17 +249,26 @@ func cleanText(s string) string {
 	return s[:min(len(s), 200)]
 }
 
-var titles = map[string]string{"friend": "FRIEND MATCH", "koth": "KING OF THE HILL", "custom": "CUSTOM CHARACTERS", "ranked": "RANKED", "quick": "RANDOM MATCH", "tag": "2V2 VS PLAYERS", "tagq": "2V2 VS PLAYERS", "bots": "2V2 VS BOTS", "botsq": "2V2 VS BOTS"}
+var titles = map[string]string{"friend": "FRIEND MATCH", "koth": "KING OF THE HILL", "custom": "CUSTOM CHARACTERS", "ranked": "RANKED", "quick": "RANDOM MATCH", "tag": "TAG TEAM", "tagq": "TAG TEAM", "duo": "TAG TEAM VS BOTS", "duoq": "TAG TEAM VS BOTS", "bots": "2V2 VS BOTS", "botsq": "2V2 VS BOTS", "boss": "BOSS BATTLE", "bossq": "BOSS BATTLE"}
 
-// team modes pick two fighters a side on the game's own character select.
-func team(mode string) bool { return strings.HasPrefix(mode, "tag") || strings.HasPrefix(mode, "bots") }
+// coop modes put both players on one side against the computer.
+func coop(mode string) bool {
+	return strings.HasPrefix(mode, "bots") || strings.HasPrefix(mode, "duo") || strings.HasPrefix(mode, "boss")
+}
 
 // botNews is the result when both players fought the computer.
-func botNews(a, b string) string {
+func botNews(mode, a, b string) string {
+	boss := strings.HasPrefix(mode, "boss")
 	if a == "win" && b == "win" {
+		if boss {
+			return "You two beat the boss!"
+		}
 		return "You two beat the bots!"
 	}
 	if a == "loss" && b == "loss" {
+		if boss {
+			return "The boss won. Try again!"
+		}
 		return "The bots won. Try again!"
 	}
 	return noCount(a, b)
@@ -585,8 +595,8 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 		}
 		tries = 0
 		news = noCount(ra, rb)
-		if r.mode == "bots" {
-			news = botNews(ra, rb)
+		if coop(r.mode) {
+			news = botNews(r.mode, ra, rb)
 		}
 		if w != 0 {
 			win, lose := x, y
@@ -769,7 +779,7 @@ func noCount(a, b string) string {
 
 func (r *room) localPlay(m msg) {
 	single := "0"
-	if m.Mode == "koth" || m.Mode == "ranked" || m.Mode == "quick" || strings.HasPrefix(m.Mode, "bots") || m.Mode == "tagq" {
+	if m.Mode == "koth" || m.Mode == "ranked" || m.Mode == "quick" || coop(m.Mode) || m.Mode == "tagq" {
 		single = "1"
 	}
 	role := "guest"
@@ -1088,8 +1098,8 @@ func (r *room) ranked() error {
 	}
 	p.ctl.drain(time.Second)
 	w := winner(mine, theirs)
-	if r.mode == "botsq" {
-		return errors.New(botNews(mine, theirs))
+	if coop(r.mode) {
+		return errors.New(botNews(r.mode, mine, theirs))
 	}
 	if !rated {
 		return errors.New(map[int]string{1: "YOU WIN!", 2: h.Name + " won.", 0: noCount(mine, theirs)}[w])

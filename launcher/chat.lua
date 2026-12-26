@@ -19,7 +19,7 @@ local paused, row, told = false, 1, false
 local items = {'RESUME', 'CHANGE CONTROLS', 'FILL SCREEN / WINDOW  (F5)', 'LEAVE MATCH'}
 local controls, waiting = false, false
 local moves = {{'up', 'JUMP'}, {'down', 'CROUCH'}, {'left', 'LEFT'}, {'right', 'RIGHT'}, {'x', 'LIGHT PUNCH'}, {'y', 'MEDIUM PUNCH'},
-	{'z', 'HEAVY PUNCH'}, {'a', 'LIGHT KICK'}, {'b', 'MEDIUM KICK'}, {'c', 'HEAVY KICK'}, {'start', 'START'}}
+	{'z', 'HEAVY PUNCH'}, {'a', 'LIGHT KICK'}, {'b', 'MEDIUM KICK'}, {'c', 'HEAVY KICK'}, {'w', 'CALL TEAMMATE'}, {'start', 'START'}}
 -- gives a button a new key; a key already in use swaps places
 local function bind(i, key)
 	local old = gameOption('Keys_P1.' .. moves[i][1])
@@ -88,7 +88,7 @@ hook.add('loop', 'chat', function()
 	end
 	if paused then
 		local done = getKey('F9')
-		rectSetWindow(dark, 400, controls and 120 or 220, 880, controls and 640 or 520)
+		rectSetWindow(dark, 400, controls and 120 or 220, 880, controls and 672 or 520)
 		rectUpdate(dark)
 		rectDraw(dark)
 		if controls then
@@ -112,7 +112,7 @@ hook.add('loop', 'chat', function()
 				put((i == row and '>  ' or '    ') .. v[2], 164 + i * 38, c, c, c, 440)
 				put(waiting and i == row and 'press a key...' or gameOption('Keys_P1.' .. v[1]):upper(), 164 + i * 38, c, c, c, 700)
 			end
-			put('ENTER  Change      ESC  Back', 624, 170, 170, 185, 440)
+			put('ENTER  Change      ESC  Back', 658, 170, 170, 185, 440)
 			return
 		end
 		if getKey('UP') or getKey('w') then row = (row - 2) % #items + 1

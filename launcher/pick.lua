@@ -244,9 +244,9 @@ function online.pickScreen(s)
 			end
 		end
 		if not view then
-			local bots = (s.kind or ''):match('^bots')
+			local bots = online.coop(s)
 			say(bots and '+' or 'VS', 640, 270, 2.2, 0)
-			if bots then say('against two bots', 640, 300, 0.75, 0, 170, 170, 200)
+			if bots then say((s.kind or ''):match('^boss') and 'against a random boss' or 'against two bots', 640, 300, 0.75, 0, 170, 170, 200)
 			elseif s.need == '2' and not picked then say(first and 'Pick your second fighter' or 'Pick your first fighter', 640, 300, 0.75, 0, 255, 215, 120) end
 			if s.me == '1' then
 				say('STAGE', 640, 330, 0.8, 0, 170, 170, 200)
@@ -360,6 +360,19 @@ hook.add('loop', 'names', function()
 	end
 end)
 
+-- Tag teams: how to call the other one, for the first seconds and whenever
+-- the teammate has just been swapped.
+local hintTick = 0
+hook.add('loop', 'taghint', function()
+	if online.warm or start.p[1].teamMode ~= 3 then return end
+	if roundState() < 2 then hintTick = 0 end
+	hintTick = hintTick + 1
+	local wide = gameWidth() / gameHeight() > 1.5
+	if start.p[1].teamMode == 3 and hintTick < 480 then
+		say((ui.pad and 'LT' or gameOption('Keys_P1.w'):upper()) .. ' = CALL TEAMMATE', 640, 650, 0.95, 0, 255, 215, 120, 2)
+	end
+end)
+
 -- The download, top right, during a warm-up fight.
 function online.warmBar(s)
 	local wide = gameWidth() / gameHeight() > 1.5
@@ -372,3 +385,88 @@ function online.warmBar(s)
 	rectSetLayerno(box, 0)
 	say('WARM-UP:  ' .. (s.lines[1] or 'Loading') .. '  ' .. pct .. '%', x + 14, 143, 0.68, 1, 255, 255, 255, 2)
 end
+
+-- Boss powers, numbered as in balance.zss: map, name, what it does, colour.
+online.powers = {
+	{'_boss_armor', 'ARMOR', 'Hits do not stagger it. Break the armor!', {235, 190, 70}},
+	{'_boss_speed', 'SUPER SPEED', 'Much faster', {90, 170, 255}},
+	{'_boss_rage', 'BERSERK', 'Hits a lot harder', {255, 70, 60}},
+	{'_boss_vampire', 'VAMPIRE', 'Heals when it hurts you', {200, 80, 220}},
+	{'_boss_giant', 'GIANT', 'Bigger and stronger', {255, 140, 50}},
+	{'_boss_power', 'ENDLESS METER', 'Supers all the time', {110, 230, 120}},
+	{'_boss_vanish', 'VANISH', 'Keeps turning invisible', {190, 190, 210}},
+}
+local big, had, t0 = nil, {}, 0
+local function shout(a, b, c, time)
+	big = {a = a, b = b or '', c = c or {255, 215, 120}, t = 0, time = time or 130}
+	local c = motif.select_info.p1.cursor.done.default or motif.select_info.p1.cursor.done
+	if c and c.snd then sndPlay(motif.Snd, c.snd[1], c.snd[2]) end
+end
+hook.add('loop', 'boss', function()
+	local b = online.boss
+	if b == nil or online.warm or not player(2) then return end
+	local rs = roundState()
+	local wide = gameWidth() / gameHeight() > 1.5
+	local broken, plates, mad, hp = map('_boss_broken'), map('_boss_plates'), map('_boss_mad'), life()
+	if rs < 2 then
+		big, t0 = nil, 0
+		had = {broken = 0, mad = 0, dead = false}
+		return
+	end
+	if t0 == 0 and rs == 2 then
+		t0 = 1
+		shout(b.level and 'BOSS  LEVEL ' .. b.level or 'BOSS BATTLE', 'Beat it to unlock level ' .. ((b.level or 0) + 1), {255, 80, 70}, 170)
+		if not b.level then big.b = 'You two against one' end
+	end
+	-- what just happened
+	if mad > had.mad then
+		local p = online.powers[b.powers[#b.powers]]
+		shout('ENRAGED!', '+ ' .. p[2] .. ':  ' .. p[3], {255, 70, 60})
+	elseif broken > 0 and had.broken <= 0 then
+		shout('ARMOR BROKEN!', 'It takes extra damage. GO GO GO!', {110, 200, 255})
+	elseif not had.dead and hp <= 0 then
+		had.dead = true
+		shout('BOSS DEFEATED!', b.level and 'LEVEL ' .. (b.level + 1) .. ' UNLOCKED' or 'What a team!', {255, 215, 90}, 400)
+	end
+	had.mad, had.broken = mad, broken
+	-- its powers, under its life bar
+	local right = wide and 1258 or 1098
+	local y = 640 -- bottom right: the combo counter has the space under the bar
+	for i, n in ipairs(b.powers) do
+		local p = online.powers[n]
+		local extra = i == #b.powers
+		if not extra or mad > 0 then
+			local c = p[4]
+			local w = 190
+			local s = p[2]
+			if n == 1 and broken > 0 then s, c = 'BROKEN!', {110, 200, 255} end
+			rectSetLayerno(box, 2)
+			plate(right - w, y, w, 26, 10, 8, 20, 200)
+			plate(right - 6, y, 6, 26, c[1], c[2], c[3])
+			if n == 1 then -- how much armor is left
+				local left = broken > 0 and broken / 300 or 1 - plates / 10
+				plate(right - w, y + 22, (w - 6) * math.max(0, left), 4, c[1], c[2], c[3])
+			end
+			rectSetLayerno(box, 0)
+			say(s, right - 14, y + 19, 0.68, -1, c[1], c[2], c[3], 2)
+			y = y - 31
+		end
+	end
+	if mad == 0 and rs == 2 then say('? at half health', right - 14, y + 20, 0.6, -1, 170, 170, 190, 2) end
+	-- the big message slams in, then fades out of the way
+	if big then
+		big.t = big.t + 1
+		local k = big.t < 9 and 5 - big.t * 0.3 or 2.4
+		local c = big.c
+		if big.t < 5 then c = {255, 255, 255} end
+		rectSetLayerno(box, 2)
+		plate(0, 236, 1280, 104, 0, 0, 0, 130)
+		plate(0, 236, 1280, 3, c[1], c[2], c[3])
+		plate(0, 337, 1280, 3, c[1], c[2], c[3])
+		rectSetLayerno(box, 0)
+		say(big.a, 643, 297, k, 0, 0, 0, 0, 2)
+		say(big.a, 640, 294, k, 0, c[1], c[2], c[3], 2)
+		if big.t > 8 then say(big.b, 640, 328, 1, 0, 255, 255, 255, 2) end
+		if big.t > big.time then big = nil end
+	end
+end)

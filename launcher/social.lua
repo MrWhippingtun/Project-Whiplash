@@ -40,6 +40,14 @@ end
 
 local draw = online.draw
 
+-- The level of the next offline boss: one more than the ones you beat.
+local bossLv
+function online.bossLevel(won)
+	bossLv = bossLv or (tonumber(social().boss or 0) or 0) + 1
+	if won then bossLv = bossLv + 1 end
+	return bossLv
+end
+
 -- A list with a cursor. build() returns title lines and {label, function}
 -- rows; a function returning true closes the screen.
 local function screen(build, every, poll)

@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "0.8.0"
+const version = "0.9.0"
 
 //go:embed online.lua
 var luaMod string
@@ -92,6 +92,7 @@ type app struct {
 }
 
 type profile struct {
+	Boss                 int               // offline boss battles won
 	Keep                 bool              // save friends' characters into chars
 	Keys                 map[string]string // changed in an online fight, not in config.ini yet
 	Full                 string            // "on" or "off": fill the screen (F5)
@@ -456,6 +457,7 @@ func (a *app) run() error {
 		open = false
 		a.flush()
 		a.mu.Unlock()
+		a.showSocial("")
 		c := exec.Command(filepath.Join(dir, filepath.FromSlash(a.exe)))
 		c.Dir = dir
 		started := time.Now().Add(-2 * time.Second)

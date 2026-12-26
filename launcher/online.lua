@@ -53,6 +53,10 @@ local origGame = game
 function game(...)
 	local w, c = origGame(...)
 	online.winner = getWinnerTeam()
+	if online.offBoss and online.winner == 1 then
+		online.bossLevel(true)
+		send('bosswin')
+	end
 	if w ~= nil and w >= 1 then online.winner = w end
 	online.played = true
 	return w, c
@@ -70,7 +74,7 @@ function start.f_selectScreen(...)
 			for i, ref in ipairs(d.refs[side]) do
 				table.insert(sel, {ref = ref, pal = start.f_selectPal(ref, d.pals[side][i]), pn = start.f_getPlayerNo(side, i)})
 			end
-			start.p[side].numChars, start.p[side].teamMode = #sel, d.mode or 0
+			start.p[side].numChars, start.p[side].teamMode = #sel, d.modes and d.modes[side] or 0
 			start.p[side].t_selected, start.p[side].t_selTemp = sel, {}
 		end
 		if main.coop then -- both people are on the left side
@@ -102,8 +106,13 @@ local function pickedFight(s)
 	if (s.char1 or '') == '' or (s.char2 or '') == '' then return nil end
 	-- 1 and 3 fight on the left, 2 and 4 on the right
 	local d = {stage = s.stage, refs = {{}, {}}, pals = {{}, {}}}
-	if (s.kind or ''):match('^bots') then d.mode = 1 elseif (s.kind or ''):match('^tag') then d.mode = 3 end
-	for i = 1, d.mode and 4 or 2 do
+	local kind = s.kind or ''
+	if kind:match('^bots') then d.modes = {1, 1}
+	elseif kind:match('^boss') then d.modes, d.boss = {1, 0}, {life = 4000, ai = 6}
+		d.boss.powers = {}
+		for p in (s.powers or '1234'):gmatch('%d') do table.insert(d.boss.powers, tonumber(p)) end
+	elseif kind:match('^tag') or kind:match('^duo') then d.modes = {3, 3} end
+	for i = 1, d.boss and 3 or d.modes and 4 or 2 do
 		local def, side = s['char' .. i] or '', (i - 1) % 2 + 1
 		if main.t_charDef[def:lower()] == nil then
 			main.f_addChar(def .. ', order = 0, ordersurvival = 0, exclude = 1', true, false)
@@ -118,6 +127,10 @@ end
 
 local origLaunch = launchFight
 function launchFight(data)
+	if online.boss then
+		data = data or {}
+		data.ai = online.boss.ai
+	end
 	if online.picked and (online.picked.stage or '') ~= '' then
 		data = data or {}
 		data.stage = online.picked.stage
@@ -125,10 +138,16 @@ function launchFight(data)
 	return origLaunch(data)
 end
 
+-- Both people on one side against the computer?
+function online.coop(s)
+	local k = s.kind or ''
+	return k:match('^bots') ~= nil or k:match('^duo') ~= nil or k:match('^boss') ~= nil
+end
+
 -- What to call a side: 2v2 against bots has both people on the left.
 function online.teamName(s, side)
-	if (s.kind or ''):match('^bots') then
-		return side == 1 and (s.name1 or '') .. ' & ' .. (s.name2 or '') or 'BOTS'
+	if online.coop(s) then
+		return side == 1 and (s.name1 or '') .. ' & ' .. (s.name2 or '') or s.kind:match('^boss') and 'BOSS' or 'BOTS'
 	end
 	return s['name' .. side] or ''
 end
@@ -179,7 +198,8 @@ local function playMatch(s)
 	online.names = (s.name1 or '') ~= '' and {online.teamName(s, 1), online.teamName(s, 2)} or nil
 	online.picked = pickedFight(s)
 	if online.picked then motif.vs_screen.time = 150 end -- they already saw who it is
-	local bots = (s.kind or ''):match('^bots') ~= nil
+	local bots = online.coop(s)
+	online.boss = online.picked and online.picked.boss
 	-- The engine gives the guest the host's value when the match syncs.
 	local delay = tonumber(s.delay)
 	if delay and delay >= 1 then modifyGameOption('Netplay.Rollback.FrameDelay', delay) end
@@ -241,6 +261,7 @@ local function playMatch(s)
 			end
 			if online.picked then main.orderSelect = {false, false} end
 			main.coop, main.cpuSide[2] = bots, bots
+			if online.boss then online.oneRound() end
 			online.fighting = true
 			online.chatStart()
 			f()
@@ -261,7 +282,7 @@ local function playMatch(s)
 	exitNetPlay()
 	exitReplay()
 	getSessionWarning()
-	online.single, online.picked, online.names = false, nil, nil
+	online.single, online.picked, online.names, online.boss = false, nil, nil, nil
 	restore()
 	esc(false)
 	send('result ' .. s.n .. ' ' .. r)
@@ -387,7 +408,7 @@ function online.ask(title, note, default)
 end
 local ask = online.ask
 
-for item, cmd in pairs({oranked = 'ranked', oquick = 'quick', okoth = 'koth', ofriend = 'friend', ocustom = 'custom', otag = 'tag', otagq = 'tagq', obots = 'bots', obotsq = 'botsq'}) do
+for item, cmd in pairs({oranked = 'ranked', oquick = 'quick', okoth = 'koth', ofriend = 'friend', ocustom = 'custom', otag = 'tag', otagq = 'tagq', obots = 'bots', obotsq = 'botsq', oduo = 'duo', oduoq = 'duoq', oboss = 'boss', obossq = 'bossq'}) do
 	main.t_itemname[item] = function(t, i)
 		main.f_waitForPreloads(true)
 		online.session(cmd)
@@ -408,6 +429,59 @@ main.t_itemname.oname = function(t, i)
 	return nil
 end
 
+-- A boss is a random character with far more health (normal is about 1000).
+hook.add('start.f_selectLoading.member', 'boss', function(v)
+	if online.boss and v == (start.p[2].t_selected or {})[1] then
+		local b = online.boss
+		v.life, v.lifeMax, v.maps = b.life, b.life, {_boss = 1, _boss_prev = b.life, _boss_extra = b.powers[#b.powers]}
+		for i = 1, #b.powers - 1 do v.maps[online.powers[b.powers[i]][1]] = 1 end
+	end
+end)
+function online.oneRound()
+	main.matchWins.draw = {0, 0}
+	main.matchWins.simul, main.matchWins.single, main.matchWins.tag = {1, 1}, {1, 1}, {1, 1}
+end
+
+-- Offline tag team and boss battle: pick your side, the computer's is random.
+local rivals = 1
+-- Every win makes the next boss stronger: more health, smarter, more powers.
+function online.newBoss()
+	local lv = online.bossLevel()
+	local all, got = {}, {}
+	for i = 1, #online.powers do all[i] = i end
+	for i = 1, math.min(4, 2 + math.floor((lv - 1) / 3)) do table.insert(got, table.remove(all, math.random(1, #all))) end
+	online.boss = {life = math.min(4000, 1600 + 200 * lv), ai = math.min(8, 2 + lv), powers = got, level = lv}
+end
+local realRoster = start.f_makeRoster
+function start.f_makeRoster(...)
+	if gameMode() ~= 'freebattle' then return realRoster(...) end
+	local t, r = main.t_randomChars, {}
+	for i = 1, rivals do r[i] = t[math.random(1, #t)] end
+	if online.offBoss then online.newBoss() end
+	return {r}
+end
+local function special(boss)
+	return function(t, item)
+		local f = main.t_itemname.freebattle(t, item)
+		if f == nil then return nil end
+		main.selectMenu[2], main.makeRoster = false, true
+		main.orderSelect = {false, false}
+		main.numTag, main.numSimul = {2, 2}, {2, 2}
+		for side = 1, 2 do
+			main.teamMenu[side].simul, main.teamMenu[side].turns = false, false
+			main.teamMenu[side].single, main.teamMenu[side].tag = boss, not boss
+		end
+		rivals = boss and 1 or 2
+		textImgSetText(motif.select_info.title.TextSpriteData, boss and 'BOSS BATTLE' or 'TAG TEAM')
+		if boss then online.oneRound() end
+		return function(...)
+			online.offBoss = boss
+			f(...)
+			online.boss, online.offBoss = nil, nil
+		end
+	end
+end
+
 -- There are no built-in fighters: without one of your own, nothing can start.
 for _, item in ipairs({'arcade', 'freebattle', 'versus', 'teamversus', 'training', 'survival', 'timeattack', 'watch'}) do
 	local real = main.t_itemname[item]
@@ -421,6 +495,8 @@ for _, item in ipairs({'arcade', 'freebattle', 'versus', 'teamversus', 'training
 		return real(...)
 	end
 end
+
+main.t_itemname.tagteam, main.t_itemname.bossbattle = special(false), special(true)
 
 -- Continue a session after the launcher swapped the character set.
 local first = true

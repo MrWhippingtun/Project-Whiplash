@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -265,7 +266,7 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 	for _, f := range r.roster {
 		by[f.ID] = f
 	}
-	bots, two := strings.HasPrefix(r.mode, "bots"), strings.HasPrefix(r.mode, "tag")
+	bots, boss, two := coop(r.mode), strings.HasPrefix(r.mode, "boss"), strings.HasPrefix(r.mode, "tag")
 	good := func(m msg) *pick {
 		if by[m.ID] == nil || m.Pal < 1 || m.Pal > 12 || len(m.Stage) > 200 {
 			return nil
@@ -304,6 +305,7 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 	r.a.set("pick", kv())
 	var duel [2]pick
 	var cpu [2]string
+	powers := ""
 	for {
 		var m msg
 		select {
@@ -348,7 +350,7 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 					two && (by[m.Duel[0].ID2] == nil || by[m.Duel[1].ID2] == nil) || bots && (by[m.Bots[0]] == nil || by[m.Bots[1]] == nil) {
 					continue
 				}
-				duel, cpu = m.Duel, m.Bots
+				duel, cpu, powers = m.Duel, m.Bots, m.Powers
 			default:
 				continue
 			}
@@ -358,8 +360,14 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 			if bots { // the computer uses what you two picked, so nothing more is sent
 				may := []string{mine.ID, theirs.ID}
 				cpu = [2]string{may[rand.IntN(len(may))], may[rand.IntN(len(may))]}
+				if boss { // anybody either of you owns
+					cpu[0] = r.roster[rand.IntN(len(r.roster))].ID
+					for _, n := range rand.Perm(bossPowers)[:4] {
+						powers += fmt.Sprint(n + 1)
+					}
+				}
 			}
-			sendMsg(p, msg{T: "go", Duel: duel, Bots: cpu})
+			sendMsg(p, msg{T: "go", Duel: duel, Bots: cpu, Powers: powers})
 		}
 		if duel[0].ID != "" {
 			break
@@ -382,6 +390,13 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 	} else if bots {
 		l = []*fighter{l[0], by[cpu[0]], l[1], by[cpu[1]]}
 		r.duel["pal3"], r.duel["pal2"], r.duel["pal4"] = r.duel["pal2"], "2", "3"
+		if boss {
+			l = l[:3]
+			if !powerList.MatchString(powers) {
+				powers = "1234"
+			}
+			r.duel["powers"] = powers
+		}
 	}
 	for i, f := range l {
 		r.duel[fmt.Sprintf("id%d", i+1)] = f.ID
@@ -417,6 +432,11 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 		}
 	}
 }
+
+// How many powers a boss can have (balance.zss and pick.lua list them).
+const bossPowers = 7
+
+var powerList = regexp.MustCompile(`^[1-7]{4}$`)
 
 func chatName(m msg, them string) string {
 	if m.Name != "" {
