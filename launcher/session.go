@@ -88,7 +88,10 @@ func (a *app) view(m manifest, src func(string) string) fileView {
 }
 
 // transfer downloads what's missing while sending what the friend is missing.
-func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool, own map[string]string) error {
+func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool, own map[string]string, from func() (frame, error), step func(got, total, sent, sendTotal int64)) error {
+	if from == nil {
+		from = p.ctl.recv
+	}
 	core, extra := missing(plan, have)
 	type item struct {
 		size int64
@@ -168,7 +171,7 @@ func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool,
 	defer close(quit)
 	go func() {
 		for {
-			f, err := p.ctl.recv()
+			f, err := from()
 			if err != nil {
 				recvErr <- err
 				return
@@ -208,7 +211,11 @@ func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool,
 			if cur != nil {
 				name = need[curHash].name
 			}
-			a.progress(name, got, total, sent.Load(), sendTotal.Load())
+			if step != nil {
+				step(got, total, sent.Load(), sendTotal.Load())
+			} else {
+				a.progress(name, got, total, sent.Load(), sendTotal.Load())
+			}
 		case f := <-frames:
 			switch f.kind {
 			case 'G':

@@ -22,6 +22,7 @@ type peer struct {
 	ctl, game *stream
 	udp       *webrtc.DataChannel // fallback for the media path
 	media     media
+	files     chan frame // file traffic, once a lobby is reading the line
 	dead      chan struct{}
 	deadOnce  sync.Once
 	rtt       atomic.Int64 // microseconds
@@ -40,6 +41,15 @@ func (p *peer) kill() {
 		}
 		go p.pc.Close()
 	})
+}
+
+func (p *peer) nextFile() (frame, error) {
+	select {
+	case f := <-p.files:
+		return f, nil
+	case <-p.dead:
+		return frame{}, errors.New("The other player's game closed.")
+	}
 }
 
 var errNoRoute = errors.New("no route")

@@ -61,6 +61,17 @@ end
 local origSelect = start.f_selectScreen
 function start.f_selectScreen(...)
 	if online.single and online.played then return false end
+	if online.picked then
+		start.f_selectReset(true)
+		for side = 1, 2 do
+			local ref = online.picked.refs[side]
+			start.p[side].numChars, start.p[side].teamMode = 1, 0
+			start.p[side].t_selected = {{ref = ref, pal = start.f_selectPal(ref, online.picked.pals[side]), pn = start.f_getPlayerNo(side, 1)}}
+			start.p[side].t_selTemp = {}
+		end
+		main.stageMenu = false
+		return true
+	end
 	return origSelect(...)
 end
 
@@ -78,10 +89,37 @@ end
 
 online.send, online.state, online.draw = send, state, draw
 
+-- Characters were chosen before the match: skip the engine's own select screen.
+local function pickedFight(s)
+	if (s.char1 or '') == '' or (s.char2 or '') == '' then return nil end
+	local d = {stage = s.stage, refs = {}, pals = {tonumber(s.pal1) or 1, tonumber(s.pal2) or 1}}
+	for i = 1, 2 do
+		local def = s['char' .. i]
+		if main.t_charDef[def:lower()] == nil then
+			main.f_addChar(def .. ', order = 0, ordersurvival = 0, exclude = 1', true, false)
+		end
+		d.refs[i] = main.t_charDef[def:lower()]
+		if d.refs[i] == nil then return nil end
+	end
+	return d
+end
+
+local origLaunch = launchFight
+function launchFight(data)
+	if online.picked and (online.picked.stage or '') ~= '' then
+		data = data or {}
+		data.stage = online.picked.stage
+	end
+	return origLaunch(data)
+end
+
 local function playMatch(s)
 	local host = s.role == 'host'
 	local t0 = os.time()
 	online.winner, online.played, online.single, online.warning = -1, false, s.single == '1', nil
+	online.names = (s.name1 or '') ~= '' and {s.name1, s.name2 or ''} or nil
+	online.picked = pickedFight(s)
+	if online.picked then motif.vs_screen.time = 150 end -- they already saw who it is
 	online.locked = {}
 	for n in (s.locked or ''):gmatch('[^|]+') do table.insert(online.locked, n) end
 	local tagMin, tagMax = gameOption('Options.Tag.Min'), gameOption('Options.Tag.Max')
@@ -124,7 +162,12 @@ local function playMatch(s)
 			send('leave')
 			return
 		end
-		draw({'Get ready!', '', 'You  VS  ' .. (s.vs or '?')})
+		if online.picked then
+			s.pct, s.lines = 100, {'Connecting the fight...'}
+			online.loadingScreen(s)
+		else
+			draw({'Get ready!', '', 'You  VS  ' .. (s.vs or '?')})
+		end
 	end
 	replayRecord('save/replays/' .. os.date('%Y-%m-%d_%Hh%Mm%Ss') .. '.replay')
 	local fine, synced = pcall(synchronize)
@@ -171,7 +214,7 @@ local function playMatch(s)
 	exitNetPlay()
 	exitReplay()
 	getSessionWarning()
-	online.single = false
+	online.single, online.picked, online.names = false, nil, nil
 	online.locked = {}
 	modifyGameOption('Options.Tag.Min', tagMin)
 	modifyGameOption('Options.Tag.Max', tagMax)
@@ -200,6 +243,19 @@ function online.session(cmd)
 		end
 		if fresh and s.mode == 'restart' then
 			os.exit(0)
+		elseif fresh and (s.mode == 'pick' or s.mode == 'view') then
+			s = online.pickScreen(s)
+			if s == nil then -- left
+				s = state()
+				before, cmd, t0 = s.id, 'leave', os.time()
+			end
+		elseif fresh and s.mode == 'loading' then
+			online.loadingScreen(s)
+			if esc() or ui.padB() then
+				esc(false)
+				send('leave')
+				before, cmd, t0 = s.id, 'leave', os.time()
+			end
 		elseif fresh and s.mode == 'play' and not done[s.n] then
 			done[s.n] = true
 			playMatch(s)
@@ -339,6 +395,27 @@ local function near(list, v)
 	return list[1]
 end
 options.t_vardisplay.camera = function() return near(cams, gameOption('Debug.ForceStageZoomout'))[2] end
+local function keeping()
+	local f = io.open(DIR .. 'social.txt', 'r')
+	local t = f and f:read('*a') or ''
+	if f then f:close() end
+	return t:match('\nkeep=1\n') ~= nil
+end
+local keepNow
+options.t_vardisplay.keepchars = function()
+	if keepNow == nil then keepNow = keeping() end
+	return keepNow and 'Yes' or 'No'
+end
+options.t_itemname.keepchars = function(t, item, cursorPosY, moveTxt)
+	if dirPressed() then
+		sndPlay(motif.Snd, motif.option_info.cursor.move.snd[1], motif.option_info.cursor.move.snd[2])
+		options.t_vardisplay.keepchars()
+		keepNow = not keepNow
+		send('keep ' .. (keepNow and 'on' or 'off'))
+		t.items[item].vardisplay = options.t_vardisplay.keepchars()
+	end
+	return true
+end
 options.t_vardisplay.windowsize = function() return near(sizes, gameOption('Video.WindowWidth'))[2] end
 options.t_itemname.camera = function(t, item, cursorPosY, moveTxt)
 	local d = dirPressed()

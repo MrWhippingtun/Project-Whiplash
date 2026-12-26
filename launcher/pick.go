@@ -1,0 +1,508 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Picking before the fight: both launchers know everything either player has
+// (names and portraits only). Once both have chosen, just those two characters
+// are sent to whoever is missing them, and the running game loads them.
+
+type fighter struct {
+	ID, Name string
+	Icon     []byte
+	who      string // starter, me, them or both
+	files    []planned
+	unit     string
+}
+
+type pick struct {
+	ID    string
+	Pal   int
+	Stage string
+}
+
+// picks says which modes choose characters this way.
+func picks(mode string) bool {
+	return mode == "friend" || mode == "custom" || mode == "quick" || mode == "ranked"
+}
+
+const maxFighter = 400 << 20 // nobody waits longer than that for one character
+
+// fighters lists the characters in a set of units. Reading names and portraits
+// needs the files, so src may be nil for somebody else's.
+func (a *app) fighters(files map[string][]planned, digest map[string]string, src func(string) string) []*fighter {
+	var o []*fighter
+	for u, fs := range files {
+		var size int64
+		for _, x := range fs {
+			size += x.S
+		}
+		if !strings.HasPrefix(u, "chars/") || strings.HasSuffix(u, ".zip") || size > maxFighter {
+			continue
+		}
+		f := &fighter{ID: digest[u][:24], unit: u, files: fs}
+		if src != nil {
+			def := defOf(u, fs, src)
+			if def == "" {
+				continue
+			}
+			f.Name, f.Icon = a.nameAndIcon(f.ID, u, def, fs, src)
+		}
+		o = append(o, f)
+	}
+	sort.Slice(o, func(i, j int) bool {
+		if x, y := strings.ToLower(o[i].Name), strings.ToLower(o[j].Name); x != y {
+			return x < y
+		}
+		return o[i].ID < o[j].ID
+	})
+	return o
+}
+
+// defOf finds the file that describes the character: the one named like its
+// folder, else the first that looks right.
+func defOf(unit string, fs []planned, src func(string) string) string {
+	var first string
+	for _, x := range fs {
+		k := strings.ToLower(x.P)
+		if path.Dir(k) != unit || path.Ext(k) != ".def" || x.S > 1<<20 {
+			continue
+		}
+		b, err := os.ReadFile(src(x.H))
+		if err != nil || !isCharDef(string(b)) {
+			continue
+		}
+		if strings.TrimSuffix(path.Base(k), ".def") == path.Base(unit) {
+			return x.P
+		}
+		if first == "" {
+			first = x.P
+		}
+	}
+	return first
+}
+
+func (a *app) nameAndIcon(id, unit, def string, fs []planned, src func(string) string) (string, []byte) {
+	by := map[string]string{}
+	for _, x := range fs {
+		by[strings.ToLower(x.P)] = x.H
+	}
+	b, _ := os.ReadFile(src(by[strings.ToLower(def)]))
+	sec := splitSections(string(b))
+	get := func(s, k string) string {
+		for _, l := range sec[s] {
+			if n, v, ok := strings.Cut(l, "="); ok && strings.EqualFold(strings.TrimSpace(n), k) {
+				return strings.Trim(strings.TrimSpace(v), `"`)
+			}
+		}
+		return ""
+	}
+	name := fighterName(get("info", "displayname"))
+	if name == "" {
+		name = fighterName(get("info", "name"))
+	}
+	if name == "" {
+		name = fighterName(path.Base(unit))
+	}
+	memo := filepath.Join(a.home, "icons", id+".sff")
+	if icon, err := os.ReadFile(memo); err == nil {
+		return name, icon
+	}
+	spr := strings.ToLower(path.Join(path.Dir(def), slashes(get("files", "sprite"))))
+	h, ok := by[spr]
+	if !ok {
+		return name, nil
+	}
+	s, _ := os.ReadFile(src(h))
+	icon := makeIcon(s)
+	os.MkdirAll(filepath.Dir(memo), 0o755)
+	os.WriteFile(memo, icon, 0o644)
+	return name, icon
+}
+
+func fighterName(s string) string {
+	s = strings.ReplaceAll(strings.TrimSpace(modText(s)), "|", " ")
+	return s[:min(len(s), 22)]
+}
+
+// starterFighters are in every copy of the game.
+func (a *app) starterFighters() []*fighter {
+	m := manifest{}
+	for k, e := range a.official {
+		if strings.HasPrefix(k, "chars/") {
+			m[k] = e
+		}
+	}
+	files, digest := (&app{official: manifest{}}).customUnits(m)
+	l := a.fighters(files, digest, func(h string) string { return a.offPath[h] })
+	for _, f := range l {
+		f.who = "starter"
+	}
+	return l
+}
+
+// swapRosters tells the other player what we have and learns what they have.
+func (r *room) swapRosters(p *peer, host bool) error {
+	a := r.a
+	mine, paths, err := a.scanMine()
+	if err != nil {
+		return err
+	}
+	for k := range mine {
+		if !strings.HasPrefix(k, "chars/") {
+			delete(mine, k)
+		}
+	}
+	r.paths = paths
+	files, digest := a.customUnits(mine)
+	ours := a.fighters(files, digest, func(h string) string { return paths[h] })
+	ours = ours[:min(len(ours), 120)]
+	if err := p.ctl.send('M', pack(mine)); err != nil {
+		return err
+	}
+	if err := p.ctl.send('R', pack(ours)); err != nil {
+		return err
+	}
+	f, err := expect(p.ctl, 'M')
+	if err != nil {
+		return err
+	}
+	var theirs manifest
+	if err := unpack(f.data, &theirs); err != nil {
+		return err
+	}
+	if err := theirs.check(); err != nil {
+		return err
+	}
+	if f, err = expect(p.ctl, 'R'); err != nil {
+		return err
+	}
+	var cards []*fighter
+	if err := unpack(f.data, &cards); err != nil || len(cards) > 120 {
+		return errors.New("Couldn't read your friend's characters.")
+	}
+	// who has what is worked out from the file lists, never taken on trust
+	files, digest = a.customUnits(theirs)
+	real := map[string]*fighter{}
+	for _, x := range a.fighters(files, digest, nil) {
+		real[x.ID] = x
+	}
+	all := map[string]*fighter{}
+	list := a.starterFighters()
+	for _, x := range list {
+		all[x.ID] = x
+	}
+	add := func(l []*fighter, who string) {
+		for _, x := range l {
+			if have := all[x.ID]; have != nil {
+				if have.who != "starter" && have.who != who {
+					have.who = "both"
+				}
+				continue
+			}
+			x.who = who
+			all[x.ID] = x
+			list = append(list, x)
+		}
+	}
+	var others []*fighter
+	for _, c := range cards {
+		if c == nil || real[c.ID] == nil {
+			continue
+		}
+		x := real[c.ID]
+		if x.Name = fighterName(c.Name); x.Name == "" {
+			x.Name = "???"
+		}
+		if len(c.Icon) <= 2*maxIcon+2048 && len(c.Icon) > 512 {
+			x.Icon = c.Icon
+		}
+		others = append(others, x)
+	}
+	if host { // the same order on both screens
+		add(ours, "me")
+		add(others, "them")
+	} else {
+		add(others, "them")
+		add(ours, "me")
+	}
+	r.roster = list
+	return nil
+}
+
+// showRoster writes the list and portraits where the game can read them.
+func (a *app) showRoster(l []*fighter) {
+	dir := filepath.Join(a.dir, "save", "online")
+	os.MkdirAll(filepath.Join(dir, "icons"), 0o755)
+	var b strings.Builder
+	for _, f := range l {
+		icon := ""
+		if len(f.Icon) > 512 {
+			icon = "save/online/icons/" + f.ID + ".sff"
+			if to := filepath.Join(a.dir, filepath.FromSlash(icon)); !exists(to) {
+				os.WriteFile(to, f.Icon, 0o644)
+			}
+		}
+		fmt.Fprintf(&b, "%s|%s|%s|%s\n", f.ID, f.who, icon, f.Name)
+	}
+	b.WriteString("end\n")
+	os.WriteFile(filepath.Join(dir, "roster.txt"), []byte(b.String()), 0o644)
+}
+
+// choose shows the pick screen until both have locked in, then makes sure both
+// computers have both characters. ok is false when somebody left.
+func (r *room) choose(p *peer, them string, host bool, news string, all chan msg) (ok bool, err error) {
+	r.a.showRoster(r.roster)
+	by := map[string]*fighter{}
+	for _, f := range r.roster {
+		by[f.ID] = f
+	}
+	good := func(m msg) *pick {
+		if by[m.ID] == nil || m.Pal < 1 || m.Pal > 12 || len(m.Stage) > 200 {
+			return nil
+		}
+		return &pick{m.ID, m.Pal, m.Stage}
+	}
+	var mine, theirs *pick
+	me := "2"
+	if host {
+		me = "1"
+	}
+	limit := "0"
+	if r.mode == "quick" || r.mode == "ranked" {
+		limit = "45"
+	}
+	kv := func() map[string]string {
+		m := map[string]string{"me": me, "vs": showVs(them), "myname": showVs(r.a.me.Name), "title": titles[r.mode], "news": news, "limit": limit, "mine": "", "theirs": ""}
+		if mine != nil {
+			m["mine"] = mine.ID
+		}
+		if theirs != nil {
+			m["theirs"] = theirs.ID
+		}
+		return m
+	}
+	r.a.set("pick", kv())
+	var duel [2]pick
+	for {
+		var m msg
+		select {
+		case <-r.ctx.Done():
+			return false, nil
+		case m = <-r.in:
+			switch m.T {
+			case "pick":
+				if x := good(m); x != nil {
+					mine = x
+					sendMsg(p, m)
+				}
+			case "unpick":
+				mine = nil
+				sendMsg(p, m)
+			case "chat":
+				sendMsg(p, m)
+				continue
+			default:
+				continue
+			}
+		case m = <-all:
+			switch m.T {
+			case "stop":
+				all <- m // whoever runs the room deals with that
+				return false, nil
+			case "chat":
+				r.a.chatIn(them, m.Text)
+				continue
+			case "pick":
+				theirs = good(m)
+			case "unpick":
+				theirs = nil
+			case "go":
+				if host || by[m.Duel[0].ID] == nil || by[m.Duel[1].ID] == nil {
+					continue
+				}
+				duel = m.Duel
+			default:
+				continue
+			}
+		}
+		if host && mine != nil && theirs != nil {
+			duel = [2]pick{*mine, *theirs}
+			sendMsg(p, msg{T: "go", Duel: duel})
+		}
+		if duel[0].ID != "" {
+			break
+		}
+		r.a.set("pick", kv())
+	}
+	names := []string{r.a.me.Name, them}
+	if !host {
+		names[0], names[1] = names[1], names[0]
+	}
+	r.duel = map[string]string{
+		"id1": duel[0].ID, "id2": duel[1].ID, "pal1": fmt.Sprint(max(1, min(12, duel[0].Pal))), "pal2": fmt.Sprint(max(1, min(12, duel[1].Pal))),
+		"name1": showVs(names[0]), "name2": showVs(names[1]), "stage": cleanStage(duel[0].Stage), "me": me, "title": titles[r.mode],
+	}
+	r.a.set("loading", r.with(map[string]string{"pct": "0"}), "Loading fighters...")
+	if err := r.fetch(p, by[duel[0].ID], by[duel[1].ID]); err != nil {
+		return false, err
+	}
+	sendMsg(p, msg{T: "loaded"})
+	wait := time.After(60 * time.Second)
+	for {
+		select {
+		case <-r.ctx.Done():
+			return false, nil
+		case <-wait:
+			return false, errors.New("The other game stopped answering.")
+		case m := <-all:
+			if m.T == "stop" {
+				all <- m
+				return false, nil
+			}
+			if m.T == "loaded" {
+				return true, nil
+			}
+		}
+	}
+}
+
+// with adds the chosen fight to a set of values for the game.
+func (r *room) with(kv map[string]string) map[string]string {
+	for k, v := range r.duel {
+		kv[k] = v
+	}
+	return kv
+}
+
+// cleanStage only lets a plain path inside stages through.
+func cleanStage(s string) string {
+	s = slashes(s)
+	if safePath(strings.ToLower(s)) && strings.HasPrefix(strings.ToLower(s), "stages/") {
+		return s
+	}
+	return ""
+}
+
+// src finds a file by its hash: ours, the game's, or downloaded before.
+func (r *room) src(h string) string {
+	if f := r.paths[h]; f != "" {
+		return f
+	}
+	if f := r.a.offPath[h]; f != "" {
+		return f
+	}
+	return r.a.cached(h)
+}
+
+// trade sends and fetches whatever files of these characters are missing. Both
+// sides call it with the same ones.
+func (r *room) trade(p *peer, show func(pct, line string), l ...*fighter) error {
+	plan := map[string]planned{}
+	for _, f := range l {
+		if f.who == "starter" {
+			continue
+		}
+		for _, x := range f.files {
+			plan[f.ID+"/"+strings.ToLower(x.P)] = x
+		}
+	}
+	if len(plan) == 0 {
+		return nil
+	}
+	var from func() (frame, error)
+	if p.files != nil {
+		from = p.nextFile
+	}
+	step := func(got, total, sent, sendTotal int64) {
+		if show == nil {
+			return
+		}
+		line, pct := "Loading fighters...", int64(100)
+		if total > 0 {
+			line, pct = "Downloading "+size(total), got*100/total
+		} else if sendTotal > 0 {
+			line, pct = "Sending "+size(sendTotal), sent*100/sendTotal
+		}
+		show(fmt.Sprint(pct), line)
+	}
+	return r.a.transfer(p, plan, func(h string) bool { return exists(r.src(h)) }, r.paths, from, step)
+}
+
+// fetch gets the two chosen characters into the running game.
+func (r *room) fetch(p *peer, two ...*fighter) error {
+	err := r.trade(p, func(pct, line string) {
+		r.a.set("loading", r.with(map[string]string{"pct": pct}), line)
+	}, two...)
+	if err != nil {
+		return err
+	}
+	for i, f := range two {
+		def, err := r.a.install(f, r.src)
+		if err != nil {
+			return err
+		}
+		r.duel[fmt.Sprintf("char%d", i+1)] = def
+		if f.who == "them" && r.a.me.Keep && r.a.keepFighter(f, r.src) == nil {
+			f.who = "both"
+		}
+	}
+	return nil
+}
+
+// install puts one character in the running game and returns its path in chars.
+func (a *app) install(f *fighter, src func(string) string) (string, error) {
+	def := defOf(f.unit, f.files, src)
+	if def == "" {
+		return "", errors.New(f.Name + " can't be loaded.")
+	}
+	root := "_pick/" + f.ID
+	for _, x := range f.files {
+		dst := filepath.Join(a.dir, "chars", filepath.FromSlash(root+x.P[len(f.unit):]))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return "", err
+		}
+		if err := place(src(x.H), dst); err != nil {
+			return "", err
+		}
+	}
+	return root + def[len(f.unit):], nil
+}
+
+// keepFighter saves a friend's character into our own chars folder.
+func (a *app) keepFighter(f *fighter, src func(string) string) error {
+	name := path.Base(f.files[0].P[:len(f.unit)])
+	to := filepath.Join(a.base, "chars", name)
+	for i := 2; exists(to); i++ {
+		to = filepath.Join(a.base, "chars", fmt.Sprintf("%s %d", name, i))
+	}
+	tmp := filepath.Join(a.home, "saving")
+	os.RemoveAll(tmp)
+	defer os.RemoveAll(tmp)
+	for _, x := range f.files {
+		dst := filepath.Join(tmp, filepath.FromSlash(x.P[len(f.unit):]))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		if err := copyFile(src(x.H), dst); err != nil {
+			return err
+		}
+	}
+	return os.Rename(tmp, to)
+}
+
+func copyFile(from, to string) error {
+	b, err := os.ReadFile(from)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(to, b, 0o644)
+}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -77,4 +78,26 @@ func (a *app) offlineRoster() manifest {
 		m[k] = e
 	}
 	return m
+}
+
+// starterStages tells the pick screen which stages everybody has.
+func starterStages() string {
+	var b strings.Builder
+	b.WriteString("online.starterStage = {")
+	for _, k := range sortedKeysOf(starters) {
+		if n, ok := strings.CutPrefix(k, "stages/"); ok && strings.HasSuffix(n, ".def") {
+			b.WriteString("['" + n + "'] = true, ")
+		}
+	}
+	b.WriteString("}\n")
+	return b.String()
+}
+
+func sortedKeysOf(m map[string]bool) []string {
+	var o []string
+	for k := range m {
+		o = append(o, k)
+	}
+	sort.Strings(o)
+	return o
 }

@@ -33,6 +33,9 @@ func (a *app) showSocial(note string) {
 			b.WriteString("friend=" + noTags(x) + "\n")
 		}
 	}
+	if a.me.Keep {
+		b.WriteString("keep=1\n")
+	}
 	if note != "" {
 		b.WriteString("note=" + noTags(note) + "\n")
 	}
@@ -58,7 +61,7 @@ func (a *app) social(cmd string) bool {
 		online = true
 	case "friend":
 		online = len(w) == 1
-	case "acct", "friends", "publish":
+	case "acct", "friends", "publish", "keep":
 	default:
 		return false
 	}
@@ -136,6 +139,10 @@ func (a *app) social(cmd string) bool {
 			a.saveProfile()
 			a.showSocial("Other players now see you as " + a.me.Disp + ".")
 		}
+	case "keep on", "keep off": // the setting that saves friends' characters
+		a.me.Keep = arg(1) == "on"
+		a.saveProfile()
+		a.showSocial("")
 	case "acct logout":
 		a.endRoom()
 		a.useAccount(nil)
@@ -233,6 +240,12 @@ func (a *app) friendCommand(me *account, what, key string) {
 		} else {
 			a.set("over", nil, "That invite is no longer there.")
 		}
+	case "look":
+		if x == "" || (!a.isOwner() && !a.filesGood()) {
+			a.set("over", nil, "You can only do that with a friend.")
+			break
+		}
+		a.startRoom("look", key, nil)
 	case "invite":
 		if x == "" {
 			a.set("over", nil, "You're not friends yet.")

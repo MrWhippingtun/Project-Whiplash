@@ -154,6 +154,7 @@ local function friendScreen()
 						end})
 					end
 					if f.state == 'online' or f.state == 'offline' then add('INVITE TO A FIGHT', 'invite', true) end
+					if f.state == 'online' then add('VIEW CHARACTERS', 'look', true) end
 					if f.state == 'wants' then add('ACCEPT FRIEND REQUEST', 'add') end
 					if f.state == 'met' or f.state == 'blocked' then add(f.state == 'blocked' and 'UNBLOCK AND ADD' or 'ADD FRIEND', 'add') end
 					if f.state ~= 'met' then add('REMOVE', 'remove') end

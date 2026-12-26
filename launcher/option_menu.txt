@@ -1,4 +1,5 @@
 menu.itemname.menugame = Game Settings
+menu.itemname.menugame.keepchars = Save Friends' Characters
 menu.itemname.menugame.language = Language
 menu.itemname.menugame.difficulty = Difficulty Level
 menu.itemname.menugame.roundtime = Time Limit

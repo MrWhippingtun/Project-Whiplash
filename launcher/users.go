@@ -312,6 +312,10 @@ func (a *app) heard(me *account, mine, key string, h heard) {
 			return
 		}
 		if f := l[key]; f != nil {
+			if a.wantsLook(h.n, f, h.t) {
+				go a.visited(h.n.SDP)
+				return
+			}
 			was, inv := f.mutual(), f.InviteAt
 			f.hear(h.n, h.t)
 			if f.mutual() && !was {

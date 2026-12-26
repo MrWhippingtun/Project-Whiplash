@@ -39,6 +39,10 @@ type msg struct {
 	X       string `json:",omitempty"` // key for the friend topic
 	Nonce   string `json:",omitempty"`
 	Sig     string `json:",omitempty"`
+	ID      string `json:",omitempty"` // chosen character
+	Pal     int    `json:",omitempty"`
+	Stage   string `json:",omitempty"`
+	Duel    [2]pick
 	private *member
 }
 
@@ -58,7 +62,10 @@ type room struct {
 	cancel context.CancelFunc
 	in     chan msg
 	once   sync.Once
-	onCode func(string) // told the room code once it is open
+	roster []*fighter        // everything either player can pick
+	paths  map[string]string // our own added files by hash
+	duel   map[string]string // the fight being loaded or played
+	onCode func(string)      // told the room code once it is open
 }
 
 func (a *app) endRoom() {
@@ -86,7 +93,7 @@ func (a *app) serve(cmds <-chan string) {
 		}
 		switch w[0] {
 		case "ranked", "quick", "koth", "friend", "custom", "tag", "join":
-			if a.solo { // leave the offline mod copy first, then carry on
+			if a.solo && (w[0] == "koth" || w[0] == "tag") { // leave the offline mod copy first, then carry on
 				a.pending = c
 				a.swap("official")
 				continue
@@ -98,7 +105,7 @@ func (a *app) serve(cmds <-chan string) {
 			a.startRoom(w[0], code, nil)
 		case "leave":
 			a.endRoom()
-			if a.dir == a.dirOf("custom") {
+			if a.dir == a.dirOf("custom") && !a.solo {
 				a.swap("official")
 			} else {
 				a.set("idle", nil)
@@ -111,10 +118,12 @@ func (a *app) serve(cmds <-chan string) {
 				default:
 				}
 			}
-		case "ready", "result":
+		case "ready", "result", "pick", "unpick":
 			if r != nil {
 				m := msg{T: w[0]}
-				if len(w) == 3 {
+				if w[0] == "pick" && len(w) >= 3 {
+					m.ID, m.Pal, m.Stage = w[1], atoi(w[2]), strings.Join(w[3:], " ")
+				} else if len(w) == 3 {
 					m.N, m.R = atoi(w[1]), w[2]
 				}
 				select {
@@ -143,6 +152,8 @@ func (r *room) start(code string) {
 	switch r.mode {
 	case "join":
 		err = r.join(code)
+	case "look":
+		err = r.visit(code)
 	case "ranked", "quick":
 		err = r.ranked()
 	default:
@@ -159,7 +170,7 @@ func (r *room) start(code string) {
 	} else if err != nil {
 		why = strings.Split(err.Error(), "\n")
 	}
-	if r.a.dir == r.a.dirOf("custom") {
+	if r.a.dir == r.a.dirOf("custom") && !r.a.solo {
 		r.a.swap("official", why...)
 	} else {
 		r.a.set("over", nil, why...)
@@ -174,6 +185,14 @@ func sendMsg(p *peer, m msg) error {
 		return err
 	}
 	return p.ctl.send('K', b)
+}
+
+func readMsg(p *peer) (m msg, err error) {
+	f, err := expect(p.ctl, 'K')
+	if err == nil {
+		err = json.Unmarshal(f.data, &m)
+	}
+	return m, err
 }
 
 func (a *app) hello(mode string) msg {
@@ -232,6 +251,15 @@ func pump(ctx context.Context, m *member, ch chan msg) {
 	for {
 		f, err := m.p.ctl.recv()
 		var x msg
+		if err == nil && strings.IndexByte("GHDEF", f.kind) >= 0 && m.p.files != nil {
+			select {
+			case m.p.files <- f:
+			case <-ctx.Done():
+				return
+			case <-m.p.dead:
+			}
+			continue
+		}
 		if err != nil || f.kind != 'K' || json.Unmarshal(f.data, &x) != nil {
 			x = msg{T: "stop"}
 			m.p.kill()
@@ -323,6 +351,7 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 	var stop func()
 	var deadline <-chan time.Time
 	news := ""
+	var failed error
 	defer func() {
 		if stop != nil {
 			stop()
@@ -389,6 +418,18 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 		if !x.ready || !y.ready {
 			return
 		}
+		if picks(r.mode) {
+			if sendMsg(y.p, msg{T: "choose", Why: news}) != nil {
+				return
+			}
+			ok, err := r.choose(y.p, y.name, true, news, all)
+			if err != nil {
+				failed = err
+			}
+			if !ok {
+				return
+			}
+		}
 		n++
 		a, b, ra, rb, deadline = x, y, "", "", nil
 		var t *tunnel
@@ -454,7 +495,7 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 				line = append(rest, lose)
 			}
 		}
-		if r.mode != "koth" {
+		if r.mode != "koth" && !picks(r.mode) {
 			for _, m := range line {
 				m.ready = false
 			}
@@ -466,15 +507,14 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 		case <-r.ctx.Done():
 			return nil
 		case m := <-joined:
-			if r.mode == "custom" {
-				r.say("CUSTOM CHARACTERS", "", m.name+" joined!", "Swapping characters...")
-				if err := r.a.prepareCustom(m.p, true); err != nil {
+			if picks(r.mode) {
+				r.say(titles[r.mode], "", m.name+" joined!", "Getting both rosters...")
+				if err := r.swapRosters(m.p, true); err != nil {
 					m.p.kill()
 					return err
 				}
-				r.a.swap("custom")
-				r.a.waitSwap(r.ctx)
-			} else if r.mode == "friend" || r.mode == "tag" {
+				m.p.files = make(chan frame, 64)
+			} else if r.mode == "tag" {
 				r.say(titles[r.mode], "", m.name+" joined!", "Checking characters...")
 				both, err := r.a.prepareShared(m.p, true)
 				if err != nil {
@@ -483,7 +523,7 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 				}
 				if both {
 					r.a.swap("custom")
-					r.a.waitSwap(r.ctx)
+					r.a.waitSwap(r.ctx, "custom")
 				}
 			}
 			line = append(line, m)
@@ -521,9 +561,6 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 				if q == b && rb == "" {
 					rb = "quit"
 				}
-				if r.mode == "custom" {
-					return errors.New(q.name + " left.")
-				}
 			} else {
 				r.take(m, &a, &b, &ra, &rb, n)
 			}
@@ -541,6 +578,9 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 			deadline = time.After(15 * time.Second)
 		}
 		begin()
+		if failed != nil {
+			return failed
+		}
 		show()
 	}
 }
@@ -610,7 +650,14 @@ func (r *room) localPlay(m msg) {
 	if m.Role == "host" {
 		role = "host"
 	}
-	r.a.set("play", map[string]string{"role": role, "n": fmt.Sprint(m.N), "vs": showVs(m.Vs), "single": single, "kind": m.Mode, "locked": r.a.locked, "delay": fmt.Sprint(max(0, min(6, m.Delay)))})
+	if picks(m.Mode) {
+		single = "1"
+	}
+	p1, p2 := showVs(r.a.me.Name), showVs(m.Vs)
+	if role == "guest" {
+		p1, p2 = p2, p1
+	}
+	r.a.set("play", r.with(map[string]string{"name1": p1, "name2": p2, "role": role, "n": fmt.Sprint(m.N), "vs": showVs(m.Vs), "single": single, "kind": m.Mode, "locked": r.a.locked, "delay": fmt.Sprint(max(0, min(6, m.Delay)))}))
 }
 
 func (r *room) join(code string) error {
@@ -637,13 +684,16 @@ func (r *room) join(code string) error {
 	if titles[r.mode] == "" || r.mode == "ranked" || r.mode == "quick" {
 		return errors.New("That room isn't one you can join.")
 	}
-	r.say(titles[r.mode], "", "Joined "+h.Name+"'s room!", "", "Press ENTER or START when you're ready.")
-	if r.mode == "custom" {
-		if err := r.a.prepareCustom(p, false); err != nil {
+	r.say(titles[r.mode], "", "Joined "+h.Name+"'s room!", "", "Getting ready...")
+	if r.a.solo && !picks(r.mode) {
+		r.a.swap("official")
+		r.a.waitSwap(r.ctx, "official")
+	}
+	if picks(r.mode) {
+		if err := r.swapRosters(p, false); err != nil {
 			return err
 		}
-		r.a.swap("custom")
-		r.a.waitSwap(r.ctx)
+		p.files = make(chan frame, 64)
 	} else if r.mode != "koth" {
 		both, err := r.a.prepareShared(p, false)
 		if err != nil {
@@ -651,7 +701,7 @@ func (r *room) join(code string) error {
 		}
 		if both {
 			r.a.swap("custom")
-			r.a.waitSwap(r.ctx)
+			r.a.waitSwap(r.ctx, "custom")
 		}
 	}
 
@@ -688,6 +738,16 @@ func (r *room) join(code string) error {
 					m.Lines[i] = strings.ReplaceAll(cleanText(m.Lines[i]), "\n", " ")
 				}
 				r.say(m.Lines...)
+			case "choose":
+				if t != nil {
+					t.stop()
+					t = nil
+				}
+				if picks(r.mode) {
+					if _, err := r.choose(p, h.Name, false, strings.ReplaceAll(cleanText(m.Why), "\n", " "), all); err != nil {
+						return err
+					}
+				}
 			case "play":
 				if t != nil {
 					t.stop()
@@ -822,6 +882,20 @@ func (r *room) ranked() error {
 	if h.Mode != r.mode {
 		return errors.New("Couldn't start that match. Try again.")
 	}
+	opp := &member{p: p, name: h.Name, rating: h.Rating}
+	all := make(chan msg, 64)
+	r.roster, p.files = r.a.starterFighters(), make(chan frame, 64)
+	go pump(r.ctx, opp, all)
+	defer func() {
+		sendMsg(p, msg{T: "stop"})
+		p.ctl.drain(300 * time.Millisecond)
+	}()
+	if ok, err := r.choose(p, h.Name, host, "", all); !ok {
+		if err != nil || r.ctx.Err() != nil {
+			return err
+		}
+		return errors.New(h.Name + " left before the fight.")
+	}
 	t, err := startTunnel(p, host)
 	if err != nil {
 		return errors.New("Close other copies of the game first.")
@@ -832,9 +906,6 @@ func (r *room) ranked() error {
 		r.a.me.Pending, r.a.me.PendingVs = true, h.Rating
 		r.a.saveProfile()
 	}
-	opp := &member{p: p, name: h.Name, rating: h.Rating}
-	all := make(chan msg, 8)
-	go pump(r.ctx, opp, all)
 	role := "guest"
 	if host {
 		role = "host"
@@ -893,78 +964,14 @@ func (r *room) ranked() error {
 }
 
 // waitSwap waits until the game reopened with the custom characters.
-func (a *app) waitSwap(ctx context.Context) {
+func (a *app) waitSwap(ctx context.Context, which string) {
 	for i := 0; i < 600 && ctx.Err() == nil; i++ {
 		a.mu.Lock()
-		ok := a.dir == a.dirOf("custom") && a.next == ""
+		ok := a.dir == a.dirOf(which) && a.next == ""
 		a.mu.Unlock()
 		if ok {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-}
-
-const downloadLimit = 1 << 30
-
-// prepareCustom trades the added characters and stages and builds the shared copy.
-func (a *app) prepareCustom(p *peer, host bool) error {
-	mine, paths, err := a.scanMine()
-	if err != nil {
-		return err
-	}
-	if err := p.ctl.send('M', pack(mine)); err != nil {
-		return err
-	}
-	f, err := expect(p.ctl, 'M')
-	if err != nil {
-		return err
-	}
-	var theirs manifest
-	if err := unpack(f.data, &theirs); err != nil {
-		return err
-	}
-	if err := theirs.check(); err != nil {
-		return err
-	}
-	hm, gm := mine, theirs
-	if !host {
-		hm, gm = gm, hm
-	}
-	a.solo = false
-	// our own roster always wins a name clash, then the room owner's
-	plan := merge(asManifest(merge(a.official, hm)), gm)
-	src := func(h string) string {
-		if f := paths[h]; f != "" {
-			return f
-		}
-		if f := a.offPath[h]; f != "" {
-			return f
-		}
-		return a.cached(h)
-	}
-	have := func(h string) bool { return exists(src(h)) }
-	_, extra := missing(plan, have)
-	var total int64
-	for _, w := range extra {
-		total += w.bytes
-	}
-	if total > downloadLimit {
-		return fmt.Errorf("Your friend has %s of custom characters.\nThe limit is 1 GB. Take some out of the chars folder.", size(total))
-	}
-	if err := a.transfer(p, plan, have, paths); err != nil {
-		return err
-	}
-	m := asManifest(plan)
-	v := a.view(m, src)
-	sel, chars, _ := buildSelect(v.read(a.selPath), "", v)
-	gridCells = chars + 1
-	if err := a.build(a.dirOf("custom"), m, src, a.extras([]byte(sel), true)); err != nil {
-		return err
-	}
-	if err := p.ctl.send('B', []byte{1}); err != nil {
-		return err
-	}
-	_, err = expect(p.ctl, 'B')
-	return err
 }

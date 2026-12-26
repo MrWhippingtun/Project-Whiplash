@@ -18,13 +18,17 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 
 //go:embed online.lua
 var luaMod string
+
+//go:embed pick.lua
+var pickLua string
 
 //go:embed chat.lua
 var chatLua string
@@ -84,10 +88,12 @@ type app struct {
 	pending  string          // online command to run once the official copy is back
 	acct     *account
 	smu      sync.Mutex // friends.json
-	unhear   func()     // restarts the live line to the notice board
+	visiting atomic.Bool
+	unhear   func() // restarts the live line to the notice board
 }
 
 type profile struct {
+	Keep                 bool   // save friends' characters into chars
 	Name, Disp           string // Disp is what others see instead of the username
 	Rating, Wins, Losses int
 	Pending              bool // a ranked match started and never finished
@@ -283,6 +289,7 @@ func (a *app) extras(sel []byte, resume bool) map[string]out {
 		"external/icons/game.png":       {data: icon},
 		"external/mods/online_mods.lua": {data: []byte(modsLua)},
 		"external/mods/online_chat.lua": {data: []byte(chatLua)},
+		"external/mods/online_pick.lua": {data: []byte(starterStages() + pickLua)},
 		"external/mods/social.lua":      {data: []byte(socialMod)},
 		"external/mods/ui.lua":          {data: []byte(uiMod)},
 		"external/mods/online.lua":      {data: []byte(luaMod)},
@@ -329,7 +336,7 @@ func (a *app) loadOfficial() error {
 	h := sha256.New()
 	fmt.Fprintln(h, version, a.engine, a.scripts, a.motif)
 	h.Write(balance)
-	io.WriteString(h, luaMod+socialMod+uiMod+modsLua+chatLua)
+	io.WriteString(h, luaMod+socialMod+uiMod+modsLua+chatLua+pickLua)
 	for _, k := range keys {
 		fmt.Fprintln(h, k, m[k].H)
 	}

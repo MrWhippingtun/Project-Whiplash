@@ -122,18 +122,21 @@ local function overlay(text, x, y, align, r, g, b, w)
 	textImgDraw(ink)
 end
 local hints = {
+	wait = {'Waiting for the other player...      ESC  Change your pick', 'Waiting for the other player...      B  Change your pick'},
+	save = {'ENTER  Save to my game      ESC  Back      W A S D  or  mouse  Move', 'A  Save to my game      B  Back      D-PAD  Move'},
 	menu = {'ENTER  Select      ESC  Back      W S  or  mouse  Move', 'A  Select      B  Back      D-PAD  Move'},
-	pick = {'U I O J K L  Pick (each one is a colour)      ESC  Back      W A S D  Move', 'A X Y  Pick (each one is a colour)      B  Back      D-PAD  Move'},
+	pick = {'U I O J K L  Pick (each one is a colour)      ESC  Back      W A S D  or  mouse', 'A X Y  Pick (each one is a colour)      B  Back      D-PAD  Move'},
 }
 local realRefresh = refresh
 function refresh(...)
 	local h = ui.hint and hints[ui.hint]
-	if h then overlay(h[ui.pad and 2 or 1], 40, 686, 1, 10, 8, 20, ui.hint == 'pick' and 760 or 560) end
+	if h then overlay(h[ui.pad and 2 or 1], 40, 686, 1, 10, 8, 20, (ui.hint == 'pick' or ui.hint == 'save') and 800 or 640) end
 	if ui.toast then overlay(ui.toast, 700, 20, 1, 150, 30, 50, 560) end
 	ui.hint, ui.toast = nil, nil
 	realRefresh(...)
 	poll()
 end
+function ui.mouse() return mx, my, moved, click end
 function ui.padY() return yEdge end
 function ui.padB() return padEdge or back end -- B on a pad, or right click
 -- For the text screens (rooms, mods, friends, account): the line under the

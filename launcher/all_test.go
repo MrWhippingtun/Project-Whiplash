@@ -440,3 +440,25 @@ func TestStartersAlwaysThere(t *testing.T) {
 		t.Fatal("a changed starter was used online")
 	}
 }
+
+func TestIcons(t *testing.T) {
+	a := &app{base: t.TempDir(), home: t.TempDir(), official: manifest{}, offPath: map[string]string{}}
+	if err := a.addStarters(); err != nil {
+		t.Fatal(err)
+	}
+	l := a.starterFighters()
+	if len(l) != 4 {
+		t.Fatal(len(l))
+	}
+	for _, f := range l {
+		if f.Name == "" || len(f.Icon) < 600 || !strings.HasPrefix(string(f.Icon), "ElecbyteSpr") || len(f.ID) != 24 {
+			t.Error(f.Name, len(f.Icon), f.ID)
+		}
+	}
+	if makeIcon(bytes.Repeat([]byte("ElecbyteSpr\x00\x00\x00\x00\x02\xff\xff"), 99)) != nil || makeIcon([]byte("x")) != nil {
+		t.Error("damaged file gave an icon")
+	}
+	if cleanStage("stages/../data/x.def") != "" || cleanStage("save/x.def") != "" || cleanStage("stages\\a.def") != "stages/a.def" {
+		t.Error("stage path")
+	}
+}

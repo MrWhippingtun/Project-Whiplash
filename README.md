@@ -19,17 +19,18 @@ Move with **W A S D**. Punch with **U I O**, kick with **J K L**. **Enter** is S
 
 Make an account first (ACCOUNT in the menu). There is no password recovery.
 
-- **Ranked**, **King of the Hill** and **Friend Match** use the built-in roster. In Friend Match you can also use a custom character if you both have it.
+- **Ranked**, **Random Match** and **King of the Hill** use the starter fighters.
+- **Friend Match** shows both players' characters. Pick any of them; only the two you picked are sent, and nothing at all if you both have them.
 - **2v2 Tag Team:** two players, each with a team of two.
 - **Random Match:** fight anyone who is also looking, no rating.
 - **Friends:** add people by username, then invite them. They get a pop-up and join with one button.
-- **Custom Characters:** your friend downloads the characters you added when they join.
+- **View characters:** pick an online friend to see what they have, and save one to your game.
 
 ## Adding characters
 
 Drop the character's folder (or its .zip) into `chars`. That's it: choose **PLAY OFFLINE** and it's there. Stages go in `stages`.
 
-Online, everyone uses the starter fighters, so added ones never stop you from playing someone. In Friend Match you can use an added character if you both have it, and Custom Characters shares yours with your friend.
+In Friend Match, both of you can use each other's added characters. Turn on *Save Friends' Characters* in the game settings to keep the ones you fight.
 
 ## Adding a mod to the in-game mod page (project owner)
 
