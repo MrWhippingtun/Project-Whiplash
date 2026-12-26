@@ -480,3 +480,16 @@ func tempDir(t *testing.T) string {
 	t.Cleanup(func() { os.RemoveAll(d) })
 	return d
 }
+
+func TestTidyAdded(t *testing.T) {
+	d := tempDir(t)
+	os.MkdirAll(d+"/I", 0o755)
+	os.WriteFile(d+"/I/common1.dll", []byte("; states"), 0o644)
+	os.WriteFile(d+"/I/real.dll", []byte("MZ\x00"), 0o644)
+	os.WriteFile(d+"/I/I.def", []byte("[Files]\r\nstcommon = common1.dll\r\nst2 = real.dll\r\nst = a.cns\r\n"), 0o644)
+	tidyAdded(d)
+	b, _ := os.ReadFile(d + "/I/I.def")
+	if string(b) != "[Files]\r\nstcommon = common1.cns\r\nst2 = real.dll\r\nst = a.cns\r\n" || !exists(d+"/I/common1.cns") || exists(d+"/I/real.cns") {
+		t.Fatalf("%q", b)
+	}
+}
