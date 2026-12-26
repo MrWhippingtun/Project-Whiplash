@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -11,6 +12,8 @@ import (
 
 // Only for testing on Linux, with xdotool and xinput.
 const mouseEvery = 40 * time.Millisecond
+
+func catchEsc(context.Context, int, func() bool) {}
 
 func readMouse(pid int) (mouse, bool) {
 	vars := func(args ...string) map[string]int {

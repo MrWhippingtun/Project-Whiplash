@@ -122,17 +122,56 @@ local function overlay(text, x, y, align, r, g, b, w)
 	textImgDraw(ink)
 end
 local hints = {
+	type = {'Type it, then ENTER      BACKSPACE  Erase      INSERT  Paste      ESC  Cancel', 'Use the keyboard to type      B  Cancel'},
 	wait = {'Waiting for the other player...      ESC  Change your pick', 'Waiting for the other player...      B  Change your pick'},
 	save = {'ENTER  Save to my game      ESC  Back      W A S D  or  mouse  Move', 'A  Save to my game      B  Back      D-PAD  Move'},
-	menu = {'ENTER  Select      ESC  Back      W S  or  mouse  Move', 'A  Select      B  Back      D-PAD  Move'},
+	menu = {'ENTER  Select      ESC  Back      W S  or  mouse  Move      F5  Fill screen', 'A  Select      B  Back      D-PAD  Move'},
 	pick = {'U I O J K L  Pick (each one is a colour)      ESC  Back      W A S D  or  mouse', 'A X Y  Pick (each one is a colour)      B  Back      D-PAD  Move'},
 }
+-- F5 fills the screen the window is on; F5 again goes back to a window. The
+-- launcher remembers it for the next start (save/online/full.txt).
+local full = gameOption('Video.Fullscreen')
+do
+	local f = io.open('save/online/full.txt', 'r')
+	if f then
+		full = f:read('*a') == 'on'
+		f:close()
+		toggleFullscreen(full)
+	end
+end
+function ui.fill()
+	full = not full
+	toggleFullscreen(full)
+	online.send('full ' .. (full and 'on' or 'off'))
+end
+local function screenKey()
+	if not getKey('F5') then return end
+	resetKey()
+	ui.fill()
+end
+hook.add('loop', 'screenkey', screenKey)
+
+local still = 999
+local function pointer() -- the real one is hidden when the screen is filled
+	still = moved and 0 or still + 1
+	if not full or still > 180 or not plate then return end
+	for i, s in ipairs({12, 8}) do
+		local c = i == 1 and 0 or 255
+		rectSetColor(plate, c, c, c)
+		rectSetAlpha(plate, 255, 0)
+		rectSetWindow(plate, mx - s / 2, my - s / 2, mx + s / 2, my + s / 2)
+		rectUpdate(plate)
+		rectDraw(plate)
+	end
+end
 local realRefresh = refresh
 function refresh(...)
+	screenKey()
 	local h = ui.hint and hints[ui.hint]
-	if h then overlay(h[ui.pad and 2 or 1], 40, 686, 1, 10, 8, 20, (ui.hint == 'pick' or ui.hint == 'save') and 800 or 640) end
+	if h then overlay(h[ui.pad and 2 or 1], 40, 686, 1, 10, 8, 20, ui.hint == 'wait' and 640 or 800) end
 	if ui.toast then overlay(ui.toast, 700, 20, 1, 150, 30, 50, 560) end
 	ui.hint, ui.toast = nil, nil
+	pointer()
 	realRefresh(...)
 	poll()
 end
@@ -189,6 +228,11 @@ end
 local realCalc = main.f_menuCommonCalc
 function main.f_menuCommonCalc(t, item, cursorPosY, moveTxt, sec, ...)
 	ui.hint = 'menu'
+	if sec == motif[main.group] and esc() then -- ESC never closes the game: only QUIT does
+		for _, v in ipairs(t) do
+			if v.itemname == 'exit' then esc(false) break end
+		end
+	end
 	if online.menuTick and sec == motif[main.group] then online.menuTick() end
 	local m = sec.menu or sec
 	if (moved or click) and m.pos and m.boxcursor and m.item and m.item.spacing[2] > 0 then

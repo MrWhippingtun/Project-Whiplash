@@ -147,7 +147,8 @@ func (p *peer) path() (oneWay, jitter float64) {
 }
 
 // frameDelay is the input delay for a match over these links (two when relayed):
-// the travel time in frames, less two that rollback can predict.
+// the travel time in frames, less one that rollback can predict. Never under
+// three: guessing further ahead makes heavy characters stutter when a guess is wrong.
 func frameDelay(ps ...*peer) int {
 	var ms, jit float64
 	for _, p := range ps {
@@ -156,7 +157,7 @@ func frameDelay(ps ...*peer) int {
 		jit += b
 	}
 	if ms == 0 {
-		return 2 // not measured yet: the engine's default
+		return 3 // not measured yet
 	}
-	return min(6, max(2, int(math.Ceil((ms+jit)/(1000.0/60)))-2))
+	return min(6, max(3, int(math.Ceil((ms+jit)/(1000.0/60)))-1))
 }

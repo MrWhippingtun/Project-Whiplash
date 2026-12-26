@@ -149,16 +149,33 @@ func (a *app) lookup(ctx context.Context, user string) ([]card, error) {
 
 // addByName sends a friend request to whoever has that username.
 func (a *app) addByName(ctx context.Context, me *account, user string) string {
-	user = strings.TrimPrefix(strings.TrimSpace(user), "@")
+	user, _, _ = strings.Cut(strings.TrimPrefix(strings.TrimSpace(user), "@"), "#") // Name#TAG works too
 	if !nameShape.MatchString(user) {
 		return "Usernames are 3 to 14 letters, numbers, _ or -."
 	}
 	if strings.EqualFold(user, me.Name) {
 		return "That's you!"
 	}
+	// somebody already in the list, maybe from before usernames existed
+	known, mutual, shown := "", false, ""
+	a.friends(me, func(l map[string]*friend) {
+		for k, f := range l {
+			n, _, _ := strings.Cut(f.Name, "#")
+			if (strings.EqualFold(n, user) || strings.EqualFold(f.User, user)) && !f.Blocked && f.X != "" && !mutual {
+				known, mutual, shown = k, f.mutual(), f.Name
+			}
+		}
+	})
+	if mutual {
+		return "You and " + shown + " are already friends. Pick them in the list below."
+	}
 	l, err := a.lookup(ctx, user)
 	if err != nil {
 		return "Can't reach the meeting service. Try again in a bit."
+	}
+	if len(l) == 0 && known != "" {
+		a.friendCommand(me, "add", known)
+		return "Request sent to " + shown + "."
 	}
 	if len(l) == 0 {
 		return "Can't find " + user + ". They need to open the game first (today)."

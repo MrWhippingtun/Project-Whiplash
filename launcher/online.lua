@@ -32,7 +32,7 @@ local function state()
 	return s
 end
 
-local function draw(lines)
+local function draw(lines, hint)
 	local m = motif[main.group]
 	clearColor(motif[main.background].bgclearcolor[1], motif[main.background].bgclearcolor[2], motif[main.background].bgclearcolor[3])
 	bgDraw(motif[main.background].BGDef, 0)
@@ -45,7 +45,7 @@ local function draw(lines)
 	textImgSetText(m.textinput.TextSpriteData, table.concat(lines, '\\n'))
 	textImgDraw(m.textinput.TextSpriteData)
 	main.f_preloadTick(1)
-	ui.hint = 'menu'
+	ui.hint = hint or 'menu'
 	refresh()
 end
 
@@ -298,10 +298,34 @@ function online.session(cmd)
 	end
 end
 
-local function ask(text, default)
-	local m = motif[main.group]
-	return main.f_drawInput(m.textinput.TextSpriteData, text, m, motif[main.background], m.textinput.overlay.RectData, default)
+-- A typing screen: what you type is shown large, right under the question.
+-- Returns '' when cancelled.
+function online.ask(title, note, default)
+	local text, tick = default or '', 0
+	resetKey()
+	while true do
+		tick = tick + 1
+		local row, press = ui.line(7)
+		if esc() or ui.padB() or (press and row == 7) then
+			esc(false)
+			text = ''
+			break
+		elseif getKey('RETURN') or getKey('KP_ENTER') or (press and row == 6) then
+			break
+		elseif getKey('BACKSPACE') then
+			text = text:sub(1, -2)
+		else
+			local new = getKey('INSERT') and getClipboardString() or getKeyText() or ''
+			text = (text .. new:gsub('[^%w_#@%-]', '')):sub(1, 24)
+		end
+		resetKey()
+		online.draw({title, note or '', '', '>  ' .. text .. (tick % 40 < 24 and '_' or ''), '', 'OK', 'CANCEL'}, 'type')
+	end
+	resetKey()
+	resetTokenGuard() -- the ENTER that ends this must not press the menu row again
+	return text
 end
+local ask = online.ask
 
 for item, cmd in pairs({oranked = 'ranked', oquick = 'quick', okoth = 'koth', ofriend = 'friend', ocustom = 'custom', otag = 'tag'}) do
 	main.t_itemname[item] = function(t, i)
@@ -314,12 +338,12 @@ main.t_itemname.ojoin = function(t, i)
 	main.f_waitForPreloads(true)
 	-- a code you just copied is filled in already
 	local clip = (getClipboardString() or ''):upper():match('^%s*(%w%w%w%w%-%w%w%w%w)%s*$') or ''
-	local c = ask('Room code (ABCD-2345), then press ENTER.\\nBACKSPACE erases.', clip)
+	local c = ask('TYPE THE ROOM CODE', 'It looks like ABCD-2345.', clip)
 	if c ~= '' then online.session('join ' .. c:gsub('[\r\n]', '')) end
 	return nil
 end
 main.t_itemname.oname = function(t, i)
-	local c = ask('Type your player name and press ENTER.')
+	local c = ask('TYPE YOUR PLAYER NAME')
 	if c ~= '' then send('name ' .. c:gsub('[\r\n]', '')) end
 	return nil
 end

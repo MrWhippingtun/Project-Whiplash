@@ -89,11 +89,7 @@ local function screen(build, every, poll)
 	resetKey()
 end
 
-local function ask(text, default)
-	local m = motif[main.group]
-	local c = main.f_drawInput(m.textinput.TextSpriteData, text, m, motif[main.background], m.textinput.overlay.RectData, default)
-	return (c or ''):gsub('[\r\n%s]', '')
-end
+local ask = online.ask
 
 local function accountScreen()
 	send('acct show')
@@ -112,7 +108,7 @@ local function accountScreen()
 		end}}
 		if s.account then
 			table.insert(rows, 1, {'CHANGE DISPLAY NAME', function()
-				local n = ask('Display name (3 to 14 letters or numbers), then ENTER.', '')
+				local n = ask('TYPE YOUR NEW DISPLAY NAME', '3 to 14 letters or numbers.')
 				if n ~= '' then send('acct name ' .. n) end
 			end})
 			table.insert(rows, {'SIGN OUT', function() send('acct logout') end})
@@ -166,7 +162,7 @@ local function friendScreen()
 		end
 		if s.account then
 			table.insert(rows, {'+ ADD FRIEND BY USERNAME', function()
-				local n = ask("Your friend's username, then press ENTER.", '')
+				local n = ask("TYPE YOUR FRIEND'S USERNAME", 'They can see it at the top of their own FRIENDS screen.')
 				if n ~= '' then send('friend name ' .. n) end
 			end})
 			table.insert(rows, {'+ MAKE A ROOM WITH A CODE', function() return go('friend') end})

@@ -462,3 +462,10 @@ func TestIcons(t *testing.T) {
 		t.Error("stage path")
 	}
 }
+
+func TestSetKeys(t *testing.T) {
+	got := setKeys("[Keys_P1]\r\na = j\r\nb = k\r\n[Keys_P2]\r\na = j\r\n", map[string]string{"a": "f"})
+	if got != "[Keys_P1]\r\na = f\r\nb = k\r\n[Keys_P2]\r\na = j\r\n" {
+		t.Errorf("%q", got)
+	}
+}

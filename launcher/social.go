@@ -61,7 +61,7 @@ func (a *app) social(cmd string) bool {
 		online = true
 	case "friend":
 		online = len(w) == 1
-	case "acct", "friends", "publish", "keep":
+	case "acct", "friends", "publish", "keep", "full", "fight", "key":
 	default:
 		return false
 	}
@@ -139,6 +139,20 @@ func (a *app) social(cmd string) bool {
 			a.saveProfile()
 			a.showSocial("Other players now see you as " + a.me.Disp + ".")
 		}
+	case "key up", "key down", "key left", "key right", "key a", "key b", "key c", "key x", "key y", "key z", "key start":
+		if len(arg(2)) < 1 || len(arg(2)) > 20 {
+			break
+		}
+		if a.me.Keys == nil {
+			a.me.Keys = map[string]string{}
+		}
+		a.me.Keys[arg(1)] = arg(2)
+		a.saveProfile()
+	case "fight on", "fight off":
+		a.inFight.Store(arg(1) == "on")
+	case "full on", "full off": // F5
+		a.me.Full = arg(1)
+		a.saveProfile()
 	case "keep on", "keep off": // the setting that saves friends' characters
 		a.me.Keep = arg(1) == "on"
 		a.saveProfile()

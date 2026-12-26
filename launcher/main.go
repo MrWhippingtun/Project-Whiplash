@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "0.6.0"
+const version = "0.6.1"
 
 //go:embed online.lua
 var luaMod string
@@ -89,12 +89,15 @@ type app struct {
 	acct     *account
 	smu      sync.Mutex // friends.json
 	visiting atomic.Bool
-	unhear   func() // restarts the live line to the notice board
+	inFight  atomic.Bool // an online fight is on screen
+	unhear   func()      // restarts the live line to the notice board
 }
 
 type profile struct {
-	Keep                 bool   // save friends' characters into chars
-	Name, Disp           string // Disp is what others see instead of the username
+	Keep                 bool              // save friends' characters into chars
+	Keys                 map[string]string // changed in an online fight, not in config.ini yet
+	Full                 string            // "on" or "off": fill the screen (F5)
+	Name, Disp           string            // Disp is what others see instead of the username
 	Rating, Wins, Losses int
 	Pending              bool // a ranked match started and never finished
 	PendingVs            int
@@ -215,6 +218,11 @@ func size(n int64) string {
 }
 
 // commands reads what the game's menus asked for, in order.
+// fighting is true while an online match runs.
+func (a *app) fighting() bool {
+	return a.inFight.Load()
+}
+
 func (a *app) commands(ctx context.Context, dir string) <-chan string {
 	out := make(chan string, 16)
 	go func() {
@@ -234,6 +242,9 @@ func (a *app) commands(ctx context.Context, dir string) <-chan string {
 					return
 				}
 			}
+			if a.fighting() { // leave the disk alone
+				time.Sleep(90 * time.Millisecond)
+			}
 			time.Sleep(30 * time.Millisecond)
 		}
 	}()
@@ -248,6 +259,46 @@ func readCfg(f string) []kv {
 		return nil
 	}
 	return parseINI(string(b))
+}
+
+// writeKeys puts keys changed in the online pause menu into both copies'
+// settings. The game isn't running now, so it can't overwrite them.
+func (a *app) writeKeys() {
+	if len(a.me.Keys) == 0 {
+		return
+	}
+	for _, which := range []string{"official", "custom"} {
+		f := filepath.Join(a.dirOf(which), "save", "config.ini")
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		if os.WriteFile(f+".tmp", []byte(setKeys(string(b), a.me.Keys)), 0o644) == nil {
+			os.Rename(f+".tmp", f)
+		}
+	}
+	a.me.Keys = nil
+	a.saveProfile()
+}
+
+func setKeys(ini string, keys map[string]string) string {
+	l := strings.Split(ini, "\n")
+	in := false
+	for i, s := range l {
+		t := strings.TrimSpace(s)
+		if strings.HasPrefix(t, "[") {
+			in = strings.EqualFold(t, "[Keys_P1]")
+			continue
+		}
+		k, _, ok := strings.Cut(t, "=")
+		if v := keys[strings.ToLower(strings.TrimSpace(k))]; in && ok && v != "" {
+			l[i] = strings.TrimSpace(k) + " = " + v
+			if strings.HasSuffix(s, "\r") {
+				l[i] += "\r"
+			}
+		}
+	}
+	return strings.Join(l, "\n")
 }
 
 func (a *app) dirOf(which string) string { return filepath.Join(a.home, which) }
@@ -363,7 +414,12 @@ func (a *app) run() error {
 		dir := a.dirOf(which)
 		od := filepath.Join(dir, "save", "online")
 		os.MkdirAll(od, 0o755)
+		a.writeKeys()
 		os.Remove(filepath.Join(od, "chat.txt"))
+		os.Remove(filepath.Join(od, "full.txt"))
+		if a.me.Full != "" {
+			os.WriteFile(filepath.Join(od, "full.txt"), []byte(a.me.Full), 0o644)
+		}
 		a.chat = nil
 		if old, _ := filepath.Glob(filepath.Join(od, "cmd*")); old != nil {
 			for _, f := range old {
@@ -416,7 +472,9 @@ func (a *app) run() error {
 			close(one)
 			go a.serve(one)
 		}
-		go watchMouse(ctx, dir, c.Process.Pid)
+		a.inFight.Store(false)
+		go watchMouse(ctx, dir, c.Process.Pid, a.fighting)
+		go catchEsc(ctx, c.Process.Pid, a.fighting)
 		err := c.Wait()
 		cancel()
 		a.mu.Lock()

@@ -12,7 +12,7 @@ import (
 // The engine has no mouse support, so the launcher watches the mouse and tells
 // the game's Lua (ui.lua) about it through save/online/mouse.txt:
 // "x y leftClicks rightClicks end", x and y on a 1280x720 screen.
-func watchMouse(ctx context.Context, dir string, pid int) {
+func watchMouse(ctx context.Context, dir string, pid int, busy func() bool) {
 	f := filepath.Join(dir, "save", "online", "mouse.txt")
 	os.Remove(f)
 	var wasL, wasR bool
@@ -39,7 +39,7 @@ func watchMouse(ctx context.Context, dir string, pid int) {
 			nr++
 		}
 		wasL, wasR = m.left, m.right
-		if !inside {
+		if !inside || busy() {
 			continue
 		}
 		if s := fmt.Sprintf("%d %d %d %d end", x, y, nl, nr); s != last && os.WriteFile(f, []byte(s), 0o644) == nil {
