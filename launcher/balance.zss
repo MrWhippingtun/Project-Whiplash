@@ -1,5 +1,6 @@
 # data/balance.zss - anti one-shot rules for root players. Deterministic (maps only).
 # Caps: 30% of lifeMax per hit (per frame), 55% per combo, heal 20% per second.
+# A combo's cap runs out after 2 seconds at it, so nobody can be kept alive forever.
 [StateDef -4]
 
 ignoreHitPause if !isHelper {
@@ -7,6 +8,7 @@ ignoreHitPause if !isHelper {
 		map(_bal_prev) := life;
 		map(_bal_start) := life;
 		map(_bal_calm) := 0;
+		map(_bal_held) := 0;
 		map(_bal_heal) := 0;
 		map(_bal_healT) := 0;
 	} else {
@@ -39,13 +41,40 @@ ignoreHitPause if !isHelper {
 		} else if pauseTime = 0 && hitPauseTime = 0 {
 			map(_bal_calm) := map(_bal_calm) + 1;
 		}
-		if map(_bal_calm) >= 6 {
-			map(_bal_start) := life;
+		# ... or after 2 seconds of being held at the combo cap
+		if life <= map(_bal_start) - lifeMax * 55 / 100 {
+			map(_bal_held) := map(_bal_held) + 1;
+		} else {
+			map(_bal_held) := 0;
 		}
-		# Damage lands after this state runs but before the KO check:
-		# forbid KO whenever the caps say this frame's hit cannot be lethal
-		if max(map(_bal_prev) - lifeMax * 30 / 100, map(_bal_start) - lifeMax * 55 / 100) > 0 {
+		if map(_bal_calm) >= 6 || map(_bal_held) >= 120 {
+			map(_bal_start) := life;
+			map(_bal_held) := 0;
+		}
+		# Damage lands after this state runs but before the KO check: forbid KO
+		# while the caps say this frame's hit cannot be lethal. For MUGEN style
+		# characters the engine turns noko into "nobody can be knocked out", so
+		# it must be off as soon as somebody else has run out of life.
+		let safe = max(map(_bal_prev) - lifeMax * 30 / 100, map(_bal_start) - lifeMax * 55 / 100) > 0;
+		let dying = 0;
+		let i = 0;
+		while $i < numEnemy {
+			if enemy($i), alive && enemy($i), life <= 0 {
+				let dying = 1;
+			}
+			let i = $i + 1;
+		}
+		let i = 0;
+		while $i < numPartner {
+			if partner($i), alive && partner($i), life <= 0 {
+				let dying = 1;
+			}
+			let i = $i + 1;
+		}
+		if $safe && !$dying {
 			assertSpecial{flag: noko}
+		} else if life <= 0 {
+			assertSpecial{flag: noko; enabled: 0}
 		}
 	}
 }
