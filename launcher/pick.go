@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path"
 	"path/filepath"
@@ -27,12 +28,17 @@ type pick struct {
 	ID    string
 	Pal   int
 	Stage string
+	ID2   string // second fighter in 2v2 against players
+	Pal2  int
 }
 
 // picks says which modes choose characters this way.
 func picks(mode string) bool {
-	return mode == "friend" || mode == "custom" || mode == "quick" || mode == "ranked"
+	return mode != "koth" && mode != "join" && mode != "look"
 }
+
+// Transfers bigger than this get a practice fight while you wait.
+const worthPlaying = 6 << 20
 
 const maxFighter = 400 << 20 // nobody waits longer than that for one character
 
@@ -152,6 +158,10 @@ func (a *app) starterFighters() []*fighter {
 // swapRosters tells the other player what we have and learns what they have.
 func (r *room) swapRosters(p *peer, host bool) error {
 	a := r.a
+	if !r.custom { // somebody has custom characters switched off
+		r.roster = a.starterFighters()
+		return nil
+	}
 	mine, paths, err := a.scanMine()
 	if err != nil {
 		return err
@@ -265,11 +275,19 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 	for _, f := range r.roster {
 		by[f.ID] = f
 	}
+	bots, two := strings.HasPrefix(r.mode, "bots"), strings.HasPrefix(r.mode, "tag")
 	good := func(m msg) *pick {
 		if by[m.ID] == nil || m.Pal < 1 || m.Pal > 12 || len(m.Stage) > 200 {
 			return nil
 		}
-		return &pick{m.ID, m.Pal, m.Stage}
+		x := &pick{ID: m.ID, Pal: m.Pal, Stage: m.Stage}
+		if two {
+			if by[m.ID2] == nil || m.Pal2 < 1 || m.Pal2 > 12 {
+				return nil
+			}
+			x.ID2, x.Pal2 = m.ID2, m.Pal2
+		}
+		return x
 	}
 	var mine, theirs *pick
 	me := "2"
@@ -277,21 +295,25 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 		me = "1"
 	}
 	limit := "0"
-	if r.mode == "quick" || r.mode == "ranked" {
+	if r.mode == "quick" || strings.HasSuffix(r.mode, "q") || r.mode == "ranked" {
 		limit = "45"
 	}
 	kv := func() map[string]string {
-		m := map[string]string{"me": me, "vs": showVs(them), "myname": showVs(r.a.me.Name), "title": titles[r.mode], "news": news, "limit": limit, "mine": "", "theirs": ""}
+		m := map[string]string{"me": me, "vs": showVs(them), "myname": showVs(r.a.me.Name), "title": titles[r.mode], "news": news, "limit": limit, "mine": "", "theirs": "", "need": "1", "kind": r.mode, "custom": yes(r.custom)}
+		if two {
+			m["need"] = "2"
+		}
 		if mine != nil {
-			m["mine"] = mine.ID
+			m["mine"], m["mine2"] = mine.ID, mine.ID2
 		}
 		if theirs != nil {
-			m["theirs"] = theirs.ID
+			m["theirs"], m["theirs2"] = theirs.ID, theirs.ID2
 		}
 		return m
 	}
 	r.a.set("pick", kv())
 	var duel [2]pick
+	var cpu [2]string
 	for {
 		var m msg
 		select {
@@ -326,17 +348,27 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 			case "unpick":
 				theirs = nil
 			case "go":
-				if host || by[m.Duel[0].ID] == nil || by[m.Duel[1].ID] == nil {
+				if host || by[m.Duel[0].ID] == nil || by[m.Duel[1].ID] == nil ||
+					two && (by[m.Duel[0].ID2] == nil || by[m.Duel[1].ID2] == nil) || bots && (by[m.Bots[0]] == nil || by[m.Bots[1]] == nil) {
 					continue
 				}
-				duel = m.Duel
+				duel, cpu = m.Duel, m.Bots
 			default:
 				continue
 			}
 		}
 		if host && mine != nil && theirs != nil {
 			duel = [2]pick{*mine, *theirs}
-			sendMsg(p, msg{T: "go", Duel: duel})
+			if bots { // the computer uses starters or what you two picked, so nothing more is sent
+				may := []string{mine.ID, theirs.ID}
+				for _, f := range r.roster {
+					if f.who == "starter" {
+						may = append(may, f.ID)
+					}
+				}
+				cpu = [2]string{may[rand.IntN(len(may))], may[rand.IntN(len(may))]}
+			}
+			sendMsg(p, msg{T: "go", Duel: duel, Bots: cpu})
 		}
 		if duel[0].ID != "" {
 			break
@@ -349,14 +381,27 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 	}
 	r.duel = map[string]string{
 		"id1": duel[0].ID, "id2": duel[1].ID, "pal1": fmt.Sprint(max(1, min(12, duel[0].Pal))), "pal2": fmt.Sprint(max(1, min(12, duel[1].Pal))),
-		"name1": showVs(names[0]), "name2": showVs(names[1]), "stage": cleanStage(duel[0].Stage), "me": me, "title": titles[r.mode],
+		"kind": r.mode, "name1": showVs(names[0]), "name2": showVs(names[1]), "stage": cleanStage(duel[0].Stage), "me": me, "title": titles[r.mode],
+	}
+	// numbered like the engine: 1 and 3 fight on the left, 2 and 4 on the right
+	l := []*fighter{by[duel[0].ID], by[duel[1].ID]}
+	if two {
+		l = append(l, by[duel[0].ID2], by[duel[1].ID2])
+		r.duel["pal3"], r.duel["pal4"] = fmt.Sprint(max(1, min(12, duel[0].Pal2))), fmt.Sprint(max(1, min(12, duel[1].Pal2)))
+	} else if bots {
+		l = []*fighter{l[0], by[cpu[0]], l[1], by[cpu[1]]}
+		r.duel["pal3"], r.duel["pal2"], r.duel["pal4"] = r.duel["pal2"], "2", "3"
+	}
+	for i, f := range l {
+		r.duel[fmt.Sprintf("id%d", i+1)] = f.ID
 	}
 	r.a.set("loading", r.with(map[string]string{"pct": "0"}), "Loading fighters...")
-	if err := r.fetch(p, by[duel[0].ID], by[duel[1].ID]); err != nil {
+	if err := r.fetch(p, l...); err != nil {
 		return false, err
 	}
 	sendMsg(p, msg{T: "loaded"})
-	wait := time.After(60 * time.Second)
+	r.a.set("loading", r.with(map[string]string{"pct": "100", "warm": yes(r.warm)}), "Waiting for "+showVs(them))
+	wait := time.After(10 * time.Minute) // they may still be downloading; a dead link ends this sooner
 	for {
 		select {
 		case <-r.ctx.Done():
@@ -373,6 +418,13 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 			}
 		}
 	}
+}
+
+func yes(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
 }
 
 // with adds the chosen fight to a set of values for the game.
@@ -405,7 +457,7 @@ func (r *room) src(h string) string {
 
 // trade sends and fetches whatever files of these characters are missing. Both
 // sides call it with the same ones.
-func (r *room) trade(p *peer, show func(pct, line string), l ...*fighter) error {
+func (r *room) trade(p *peer, show func(pct, line string, big bool), l ...*fighter) error {
 	plan := map[string]planned{}
 	for _, f := range l {
 		if f.who == "starter" {
@@ -432,15 +484,17 @@ func (r *room) trade(p *peer, show func(pct, line string), l ...*fighter) error 
 		} else if sendTotal > 0 {
 			line, pct = "Sending "+size(sendTotal), sent*100/sendTotal
 		}
-		show(fmt.Sprint(pct), line)
+		show(fmt.Sprint(pct), line, total+sendTotal > worthPlaying)
 	}
 	return r.a.transfer(p, plan, func(h string) bool { return exists(r.src(h)) }, r.paths, from, step)
 }
 
 // fetch gets the two chosen characters into the running game.
 func (r *room) fetch(p *peer, two ...*fighter) error {
-	err := r.trade(p, func(pct, line string) {
-		r.a.set("loading", r.with(map[string]string{"pct": pct}), line)
+	r.warm = false
+	err := r.trade(p, func(pct, line string, big bool) {
+		r.warm = big
+		r.a.set("loading", r.with(map[string]string{"pct": pct, "warm": yes(big)}), line)
 	}, two...)
 	if err != nil {
 		return err

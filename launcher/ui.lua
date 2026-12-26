@@ -169,6 +169,11 @@ function refresh(...)
 	screenKey()
 	local h = ui.hint and hints[ui.hint]
 	if h then overlay(h[ui.pad and 2 or 1], 40, 686, 1, 10, 8, 20, ui.hint == 'wait' and 640 or 800) end
+	if ui.switch ~= nil then
+		overlay('CUSTOM CHARACTERS     <  ' .. (ui.switch and 'ON' or 'OFF') .. '  >', 760, 560, 1, 150, 30, 50, 460)
+		overlay(ui.pad and 'LEFT / RIGHT  change   (both need it on)' or 'A / D  or click   (both players need it on)', 760, 596, 1, 10, 8, 20, 460)
+		ui.switch = nil
+	end
 	if ui.toast then overlay(ui.toast, 700, 20, 1, 150, 30, 50, 560) end
 	ui.hint, ui.toast = nil, nil
 	pointer()
@@ -225,6 +230,7 @@ function getInput(players, ...)
 end
 
 --;=== hovering over menu rows ===
+local matches = {oquick = true, oranked = true, ofriends = true, menutwo = true, otagq = true, otag = true, menubots = true, obotsq = true, obots = true, ojoin = true}
 local realCalc = main.f_menuCommonCalc
 function main.f_menuCommonCalc(t, item, cursorPosY, moveTxt, sec, ...)
 	ui.hint = 'menu'
@@ -234,6 +240,18 @@ function main.f_menuCommonCalc(t, item, cursorPosY, moveTxt, sec, ...)
 		end
 	end
 	if online.menuTick and sec == motif[main.group] then online.menuTick() end
+	-- every online match has a custom characters switch
+	local row = t[item] and t[item].itemname or ''
+	if sec == motif[main.group] and matches[row] and online.custom then
+		local o = motif.option_info.menu
+		local flip = click and mx >= 760 and mx < 1220 and my >= 560 and my < 630
+		if getInput(-1, o.add.key, o.subtract.key) or flip then
+			online.custom(true)
+			sndPlay(motif.Snd, sec.cursor.move.snd[1], sec.cursor.move.snd[2])
+			if flip then moved, click = false, false end
+		end
+		ui.switch = online.custom()
+	end
 	local m = sec.menu or sec
 	if (moved or click) and m.pos and m.boxcursor and m.item and m.item.spacing[2] > 0 then
 		local c = m.boxcursor.coords

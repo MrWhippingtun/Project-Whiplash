@@ -122,6 +122,7 @@ function online.pickScreen(s)
 	local X = 640 - (COLS * (SIZE + GAP) - GAP) / 2
 	local ROWS = 3
 	local Y = 672 - ROWS * (SIZE + GAP)
+	local first, firstPal = nil, 1 -- 2v2 against players: the first of your two
 	resetKey()
 	while true do
 		tick = tick + 1
@@ -172,10 +173,16 @@ function online.pickScreen(s)
 			if view then
 				online.send('pick ' .. list[at].id .. ' 1')
 			else
-				local st = maps[stageAt]
-				if st.path == nil and #maps > 1 then st = maps[math.random(2, #maps)] end
-				online.send('pick ' .. list[at].id .. ' ' .. math.max(1, pal) .. ' ' .. (st.path or ''))
-				s.mine = list[at].id
+				local two = tonumber(s.need or 1) == 2
+				if two and first == nil and not late then
+					first, firstPal = list[at], math.max(1, pal)
+				else
+					local st = maps[stageAt]
+					if st.path == nil and #maps > 1 then st = maps[math.random(2, #maps)] end
+					local a = first or list[at]
+					online.send('pick ' .. a.id .. ' ' .. (first and firstPal or math.max(1, pal)) .. ' ' .. (two and list[at].id or '-') .. ' ' .. math.max(1, pal) .. ' ' .. (st.path or ''))
+					s.mine, s.mine2 = a.id, two and list[at].id or ''
+				end
 			end
 			snd('done')
 		end
@@ -189,25 +196,28 @@ function online.pickScreen(s)
 			resetKey()
 			if picked then
 				online.send('unpick')
-				s.mine = ''
+				s.mine, first = '', nil
+			elseif first then
+				first = nil
 			else
 				online.send('leave')
 				return nil
 			end
 		end
 
-		-- drawing
 		back()
 		local hover = list[at]
-		local mine = view and hover or by[s.mine or ''] or hover
+		local mine = view and hover or by[s.mine or ''] or first or hover
+		local mine2 = picked and by[s.mine2 or ''] or first and not picked and hover or nil
 		local theirs = by[s.theirs or '']
 		local left, right = mine, theirs
-		if s.me == '2' then left, right = theirs, mine end
+		local left2, right2 = mine2, by[s.theirs2 or '']
+		if s.me == '2' then left, right, left2, right2 = theirs, mine, right2, left2 end
 		say(view and ((s.vs or '') .. "'s characters") or (s.title or 'CHOOSE YOUR FIGHTER'), 640, 52, 1.25, 0)
 		if (s.news or '') ~= '' then say(s.news, 640, 86, 0.9, 0, 255, 215, 120) end
 		for side = 1, 2 do
-			local c = right
-			if side == 1 then c = left end
+			local c, c2 = right, right2
+			if side == 1 then c, c2 = left, left2 end
 			local col = side == 1 and orange or blue
 			local isMe = view or (s.me == '1') == (side == 1)
 			local x = side == 1 and 60 or 840
@@ -216,10 +226,16 @@ function online.pickScreen(s)
 				frame(x, 100, 380, Y - 130, 3, col[1], col[2], col[3])
 				if c then
 					local spr = sprite(c)
-					portrait(spr[2] or spr[1], x + 20, 112, 340, Y - 220)
+					local w = c2 and 170 or 340
+					portrait(spr[2] or spr[1], x + 20, 112, w, Y - 220)
+					if c2 then
+						local spr2 = sprite(c2)
+						portrait(spr2[2] or spr2[1], x + 190, 112, w, Y - 220)
+					end
 				end
 				local name = c and c.name or 'Choosing...'
-				say(name, x + 190, Y - 70, 1.15, 0)
+				if c2 then name = name .. '  +  ' .. c2.name end
+				say(name, x + 190, Y - 70, c2 and 0.8 or 1.15, 0)
 				if not view then
 					local who = isMe and (s.myname or 'You') or (s.vs or '?')
 					local ready = isMe and picked or (not isMe and theirs ~= nil)
@@ -228,7 +244,11 @@ function online.pickScreen(s)
 			end
 		end
 		if not view then
-			say('VS', 640, 270, 2.2, 0)
+			local bots = (s.kind or ''):match('^bots')
+			say(bots and '+' or 'VS', 640, 270, 2.2, 0)
+			if bots then say('against two bots', 640, 300, 0.75, 0, 170, 170, 200)
+			elseif s.need == '2' and not picked then say(first and 'Pick your second fighter' or 'Pick your first fighter', 640, 300, 0.75, 0, 255, 215, 120) end
+			if s.custom == '0' then say('Custom characters are off', 640, 415, 0.65, 0, 170, 170, 200) end
 			if s.me == '1' then
 				say('STAGE', 640, 330, 0.8, 0, 170, 170, 200)
 				say(maps[stageAt].name, 640, 358, 0.9, 0)
@@ -302,17 +322,21 @@ function online.loadingScreen(s)
 	back()
 	local slide = math.max(0, 30 - loadTick) * 14
 	for side = 1, 2 do
-		local c = by[s['id' .. side] or '']
+		local c, c2 = by[s['id' .. side] or ''], by[s['id' .. (side + 2)] or '']
 		local col = side == 1 and orange or blue
 		local x = side == 1 and 60 - slide or 760 + slide
 		plate(x, 110, 460, 400, 14, 12, 30, 170)
 		frame(x, 110, 460, 400, 4, col[1], col[2], col[3])
 		if c then
 			local spr = sprite(c)
-			portrait(spr[2] or spr[1], x + 30, 125, 400, 300)
-			say(c.name, x + 230, 462, 1.4, 0)
+			portrait(spr[2] or spr[1], x + 30, 125, c2 and 200 or 400, 300)
+			if c2 then
+				local spr2 = sprite(c2)
+				portrait(spr2[2] or spr2[1], x + 230, 125, 200, 300)
+			end
+			say(c.name .. (c2 and '  +  ' .. c2.name or ''), x + 230, 462, c2 and 0.95 or 1.4, 0)
 		end
-		say(s['name' .. side] or '', x + 230, 495, 1, 0, col[1] + 15, col[2] + 40, math.min(255, col[3] + 60))
+		say(online.teamName(s, side), x + 230, 495, 1, 0, col[1] + 15, col[2] + 40, math.min(255, col[3] + 60))
 	end
 	say('VS', 640, 340, 3, 0)
 	local pct = math.min(100, tonumber(s.pct or 100) or 100)
@@ -336,3 +360,16 @@ hook.add('loop', 'names', function()
 		say(online.names[i], px, y, 0.85, side, c[1], c[2], c[3], 2)
 	end
 end)
+
+-- The download, top right, during a warm-up fight.
+function online.warmBar(s)
+	local wide = gameWidth() / gameHeight() > 1.5
+	local x = wide and 900 or 760
+	local pct = math.min(100, tonumber(s.pct or 0) or 0)
+	rectSetLayerno(box, 2)
+	plate(x, 118, 340, 58, 10, 8, 20, 190)
+	plate(x + 14, 152, 312, 12, 40, 36, 64, 255)
+	plate(x + 14, 152, 3.12 * pct, 12, 240, 70, 90, 255)
+	rectSetLayerno(box, 0)
+	say('WARM-UP:  ' .. (s.lines[1] or 'Loading') .. '  ' .. pct .. '%', x + 14, 143, 0.68, 1, 255, 255, 255, 2)
+end

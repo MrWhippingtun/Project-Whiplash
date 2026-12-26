@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "0.6.2"
+const version = "0.7.0"
 
 //go:embed online.lua
 var luaMod string
@@ -96,6 +96,7 @@ type app struct {
 type profile struct {
 	Keep                 bool              // save friends' characters into chars
 	Keys                 map[string]string // changed in an online fight, not in config.ini yet
+	Plain                bool              // custom characters switched off for online matches
 	Full                 string            // "on" or "off": fill the screen (F5)
 	Name, Disp           string            // Disp is what others see instead of the username
 	Rating, Wins, Losses int

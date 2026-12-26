@@ -42,7 +42,11 @@ type msg struct {
 	ID      string `json:",omitempty"` // chosen character
 	Pal     int    `json:",omitempty"`
 	Stage   string `json:",omitempty"`
+	ID2     string `json:",omitempty"` // second fighter in 2v2
+	Pal2    int    `json:",omitempty"`
+	Custom  bool   `json:",omitempty"` // wants custom characters
 	Duel    [2]pick
+	Bots    [2]string // the computer's team
 	private *member
 }
 
@@ -52,6 +56,7 @@ type member struct {
 	rating int
 	ready  bool
 	streak int
+	custom bool
 }
 
 type room struct {
@@ -64,6 +69,8 @@ type room struct {
 	once   sync.Once
 	roster []*fighter        // everything either player can pick
 	paths  map[string]string // our own added files by hash
+	warm   bool              // a big download: a practice fight is on
+	custom bool              // both want custom characters
 	duel   map[string]string // the fight being loaded or played
 	onCode func(string)      // told the room code once it is open
 }
@@ -93,7 +100,7 @@ func (a *app) serve(cmds <-chan string) {
 		}
 		switch w[0] {
 		case "ranked", "quick", "koth", "friend", "custom", "tag", "tagq", "bots", "botsq", "join":
-			if a.solo && (w[0] == "koth" || team(w[0])) { // leave the offline mod copy first, then carry on
+			if a.solo && w[0] == "koth" { // leave the offline mod copy first, then carry on
 				a.pending = c
 				a.swap("official")
 				continue
@@ -121,8 +128,8 @@ func (a *app) serve(cmds <-chan string) {
 		case "ready", "result", "pick", "unpick":
 			if r != nil {
 				m := msg{T: w[0]}
-				if w[0] == "pick" && len(w) >= 3 {
-					m.ID, m.Pal, m.Stage = w[1], atoi(w[2]), strings.Join(w[3:], " ")
+				if w[0] == "pick" && len(w) >= 5 { // fighter, colour, second fighter or -, colour, stage
+					m.ID, m.Pal, m.ID2, m.Pal2, m.Stage = w[1], atoi(w[2]), strings.Trim(w[3], "-"), atoi(w[4]), strings.Join(w[5:], " ")
 				} else if len(w) == 3 {
 					m.N, m.R = atoi(w[1]), w[2]
 				}
@@ -196,7 +203,7 @@ func readMsg(p *peer) (m msg, err error) {
 }
 
 func (a *app) hello(mode string) msg {
-	return msg{T: "hello", V: version, Name: a.me.Name, Fp: a.fp, Engine: a.engine + a.scripts, Mode: mode, Rating: a.me.Rating}
+	return msg{T: "hello", V: version, Name: a.me.Name, Fp: a.fp, Engine: a.engine + a.scripts, Mode: mode, Rating: a.me.Rating, Custom: !a.me.Plain}
 }
 
 // greet swaps hellos and checks both have the same game.
@@ -346,7 +353,7 @@ func (r *room) host() error {
 					cnt.Unlock()
 					return
 				}
-				joined <- &member{p: p, name: h.Name, rating: h.Rating}
+				joined <- &member{p: p, name: h.Name, rating: h.Rating, custom: h.Custom}
 			}()
 		}
 	}()
@@ -526,22 +533,12 @@ func (r *room) manage(code string, joined <-chan *member, left func()) error {
 		case m := <-joined:
 			if picks(r.mode) {
 				r.say(titles[r.mode], "", m.name+" joined!", "Getting both rosters...")
+				r.custom = !r.a.me.Plain && m.custom
 				if err := r.swapRosters(m.p, true); err != nil {
 					m.p.kill()
 					return err
 				}
 				m.p.files = make(chan frame, 64)
-			} else if team(r.mode) {
-				r.say(titles[r.mode], "", m.name+" joined!", "Checking characters...")
-				both, err := r.a.prepareShared(m.p, true)
-				if err != nil {
-					m.p.kill()
-					return err
-				}
-				if both {
-					r.a.swap("custom")
-					r.a.waitSwap(r.ctx, "custom")
-				}
 			}
 			line = append(line, m)
 			news = m.name + " joined."
@@ -707,19 +704,11 @@ func (r *room) join(code string) error {
 		r.a.waitSwap(r.ctx, "official")
 	}
 	if picks(r.mode) {
+		r.custom = !r.a.me.Plain && h.Custom
 		if err := r.swapRosters(p, false); err != nil {
 			return err
 		}
 		p.files = make(chan frame, 64)
-	} else if r.mode != "koth" {
-		both, err := r.a.prepareShared(p, false)
-		if err != nil {
-			return err
-		}
-		if both {
-			r.a.swap("custom")
-			r.a.waitSwap(r.ctx, "custom")
-		}
 	}
 
 	owner := &member{p: p, name: h.Name, rating: h.Rating}
@@ -901,15 +890,17 @@ func (r *room) ranked() error {
 	}
 	opp := &member{p: p, name: h.Name, rating: h.Rating}
 	all := make(chan msg, 64)
-	r.roster, p.files = r.a.starterFighters(), make(chan frame, 64)
+	r.custom = !r.a.me.Plain && h.Custom
+	if err := r.swapRosters(p, host); err != nil {
+		return err
+	}
+	p.files = make(chan frame, 64)
 	go pump(r.ctx, opp, all)
 	defer func() {
 		sendMsg(p, msg{T: "stop"})
 		p.ctl.drain(300 * time.Millisecond)
 	}()
-	if team(r.mode) {
-		// they pick inside the game
-	} else if ok, err := r.choose(p, h.Name, host, "", all); !ok {
+	if ok, err := r.choose(p, h.Name, host, "", all); !ok {
 		if err != nil || r.ctx.Err() != nil {
 			return err
 		}

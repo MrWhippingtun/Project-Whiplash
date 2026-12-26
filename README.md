@@ -21,7 +21,9 @@ Make an account first (ACCOUNT in the menu). There is no password recovery.
 
 - **Ranked**, **Random Match** and **King of the Hill** use the starter fighters.
 - **Friend Match** shows both players' characters. Pick any of them; only the two you picked are sent, and nothing at all if you both have them.
-- **2v2 Tag Team:** two players, each with a team of two.
+- **2v2 vs players:** two players, each with a team of two.
+- **2v2 vs bots:** you and another player against two computer fighters.
+- **Custom characters switch** on every online match (both players need it on). Big downloads come with a warm-up fight.
 - **Random Match:** fight anyone who is also looking, no rating.
 - **Friends:** add people by username, then invite them. They get a pop-up and join with one button.
 - **View characters:** pick an online friend to see what they have, and save one to your game.

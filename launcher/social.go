@@ -33,6 +33,9 @@ func (a *app) showSocial(note string) {
 			b.WriteString("friend=" + noTags(x) + "\n")
 		}
 	}
+	if !a.me.Plain {
+		b.WriteString("custom=1\n")
+	}
 	if a.me.Keep {
 		b.WriteString("keep=1\n")
 	}
@@ -61,7 +64,7 @@ func (a *app) social(cmd string) bool {
 		online = true
 	case "friend":
 		online = len(w) == 1
-	case "acct", "friends", "publish", "keep", "full", "fight", "key":
+	case "acct", "friends", "publish", "keep", "full", "fight", "key", "cust":
 	default:
 		return false
 	}
@@ -150,6 +153,10 @@ func (a *app) social(cmd string) bool {
 		a.saveProfile()
 	case "fight on", "fight off":
 		a.inFight.Store(arg(1) == "on")
+	case "cust on", "cust off": // the switch on every online match
+		a.me.Plain = arg(1) == "off"
+		a.saveProfile()
+		a.showSocial("")
 	case "full on", "full off": // F5
 		a.me.Full = arg(1)
 		a.saveProfile()

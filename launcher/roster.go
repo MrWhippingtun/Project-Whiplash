@@ -607,7 +607,6 @@ menu.itemname.menuonline.menubots = 2V2 VS BOTS
 menu.itemname.menuonline.menubots.obotsq = FIND A PARTNER
 menu.itemname.menuonline.menubots.obots = ROOM WITH A CODE
 menu.itemname.menuonline.menubots.back = BACK
-menu.itemname.menuonline.ocustom = CUSTOM CHARACTERS
 menu.itemname.menuonline.ojoin = JOIN WITH CODE
 menu.itemname.menuonline.back = BACK
 menu.itemname.menuoffline = PLAY OFFLINE

@@ -61,13 +61,21 @@ end
 local origSelect = start.f_selectScreen
 function start.f_selectScreen(...)
 	if online.single and online.played then return false end
+	if online.warm and not online.warmNext() then return false end
 	if online.picked then
 		start.f_selectReset(true)
+		local d = online.picked
 		for side = 1, 2 do
-			local ref = online.picked.refs[side]
-			start.p[side].numChars, start.p[side].teamMode = 1, 0
-			start.p[side].t_selected = {{ref = ref, pal = start.f_selectPal(ref, online.picked.pals[side]), pn = start.f_getPlayerNo(side, 1)}}
-			start.p[side].t_selTemp = {}
+			local sel = {}
+			for i, ref in ipairs(d.refs[side]) do
+				table.insert(sel, {ref = ref, pal = start.f_selectPal(ref, d.pals[side][i]), pn = start.f_getPlayerNo(side, i)})
+			end
+			start.p[side].numChars, start.p[side].teamMode = #sel, d.mode or 0
+			start.p[side].t_selected, start.p[side].t_selTemp = sel, {}
+		end
+		if main.coop then -- both people are on the left side
+			start.p[1].t_selCmd = {{cmd = 1, player = 1, selectState = 0}, {cmd = 2, player = 2, selectState = 0}}
+			start.p[2].t_selCmd = {}
 		end
 		main.stageMenu = false
 		return true
@@ -92,14 +100,18 @@ online.send, online.state, online.draw = send, state, draw
 -- Characters were chosen before the match: skip the engine's own select screen.
 local function pickedFight(s)
 	if (s.char1 or '') == '' or (s.char2 or '') == '' then return nil end
-	local d = {stage = s.stage, refs = {}, pals = {tonumber(s.pal1) or 1, tonumber(s.pal2) or 1}}
-	for i = 1, 2 do
-		local def = s['char' .. i]
+	-- 1 and 3 fight on the left, 2 and 4 on the right
+	local d = {stage = s.stage, refs = {{}, {}}, pals = {{}, {}}}
+	if (s.kind or ''):match('^bots') then d.mode = 1 elseif (s.kind or ''):match('^tag') then d.mode = 3 end
+	for i = 1, d.mode and 4 or 2 do
+		local def, side = s['char' .. i] or '', (i - 1) % 2 + 1
 		if main.t_charDef[def:lower()] == nil then
 			main.f_addChar(def .. ', order = 0, ordersurvival = 0, exclude = 1', true, false)
 		end
-		d.refs[i] = main.t_charDef[def:lower()]
-		if d.refs[i] == nil then return nil end
+		local ref = main.t_charDef[def:lower()]
+		if ref == nil then return nil end
+		table.insert(d.refs[side], ref)
+		table.insert(d.pals[side], tonumber(s['pal' .. i]) or 1)
 	end
 	return d
 end
@@ -113,40 +125,62 @@ function launchFight(data)
 	return origLaunch(data)
 end
 
--- The two players fight side by side against two computer fighters.
-local realRoster = start.f_makeRoster
-local function botMatch()
-	main.coop, main.makeRoster, main.exitSelect = true, true, true
-	main.cpuSide = {false, true}
-	main.selectMenu[2] = false
-	main.orderSelect = {false, false}
-	main.numSimul = {2, 2}
-	for side = 1, 2 do
-		main.teamMenu[side].single, main.teamMenu[side].tag, main.teamMenu[side].turns = false, false, false
-		main.teamMenu[side].simul = true
+-- What to call a side: 2v2 against bots has both people on the left.
+function online.teamName(s, side)
+	if (s.kind or ''):match('^bots') then
+		return side == 1 and (s.name1 or '') .. ' & ' .. (s.name2 or '') or 'BOTS'
 	end
-	start.f_makeRoster = function()
-		local t = main.t_randomChars
-		return {{t[math.random(1, #t)], t[math.random(1, #t)]}}
-	end
+	return s['name' .. side] or ''
 end
+
+-- While a big character downloads: quick fights as somebody random against the
+-- computer. They stop by themselves when the real fight is ready.
+local warmState, warmTick = nil, 0
+function online.warmNext()
+	if online.warmOver or #main.t_randomChars == 0 then return false end
+	local t = main.t_randomChars
+	online.picked = {refs = {{t[math.random(1, #t)]}, {t[math.random(1, #t)]}}, pals = {{math.random(1, 6)}, {math.random(1, 6)}}}
+	return true
+end
+function online.warmUp()
+	online.warm, online.warmOver, online.warmQuit, warmState, warmTick = true, false, false, nil, 0
+	main.f_default()
+	local f = main.t_itemname.freebattle({{itemname = 'freebattle'}}, 1)
+	main.motif.vsscreen, main.motif.victoryscreen = false, false
+	main.orderSelect = {false, false}
+	f()
+	if not online.warmOver then online.noWarm = true end -- they left it: just show the bar
+	online.warm, online.picked = false, nil
+	main.f_default()
+	resetRemapInput()
+	esc(false)
+	resetKey()
+	bgReset(motif[main.background].BGDef)
+	playBgm({source = 'motif.title', interrupt = true})
+end
+hook.add('loop', 'warm', function()
+	if not online.warm then return end
+	warmTick = warmTick + 1
+	if warmTick % 15 == 1 then
+		warmState = state()
+		if warmState.mode ~= 'loading' and not online.warmOver then
+			online.warmOver = true
+			endMatch()
+		end
+	end
+	online.warmBar(warmState)
+end)
 
 local function playMatch(s)
 	local host = s.role == 'host'
 	local t0 = os.time()
 	online.winner, online.played, online.single, online.warning = -1, false, s.single == '1', nil
-	online.names = (s.name1 or '') ~= '' and {s.name1, s.name2 or ''} or nil
-	if online.names and (s.kind == 'bots' or s.kind == 'botsq') then online.names = {s.name1 .. ' & ' .. (s.name2 or ''), 'BOTS'} end
+	online.names = (s.name1 or '') ~= '' and {online.teamName(s, 1), online.teamName(s, 2)} or nil
 	online.picked = pickedFight(s)
 	if online.picked then motif.vs_screen.time = 150 end -- they already saw who it is
 	online.locked = {}
 	for n in (s.locked or ''):gmatch('[^|]+') do table.insert(online.locked, n) end
-	local tagMin, tagMax = gameOption('Options.Tag.Min'), gameOption('Options.Tag.Max')
-	local bots, team = s.kind == 'bots' or s.kind == 'botsq', s.kind ~= nil and s.kind:match('^tag') or s.kind ~= nil and s.kind:match('^bots')
-	if team then
-		modifyGameOption('Options.Tag.Min', 2)
-		modifyGameOption('Options.Tag.Max', 2)
-	end
+	local bots = (s.kind or ''):match('^bots') ~= nil
 	-- The engine gives the guest the host's value when the match syncs.
 	local delay = tonumber(s.delay)
 	if delay and delay >= 1 then modifyGameOption('Netplay.Rollback.FrameDelay', delay) end
@@ -206,20 +240,12 @@ local function playMatch(s)
 				main.teamMenu[side].turns = false
 				main.teamMenu[side].single = true
 			end
-			if bots then botMatch()
-			elseif team then -- 2v2: each player runs a team of two
-				for side = 1, 2 do
-					main.teamMenu[side].single = false
-					main.teamMenu[side].simul = false
-					main.teamMenu[side].turns = false
-					main.teamMenu[side].tag = true
-				end
-			end
+			if online.picked then main.orderSelect = {false, false} end
+			main.coop, main.cpuSide[2] = bots, bots
 			online.fighting = true
 			online.chatStart()
 			f()
 			online.fighting = false
-			start.f_makeRoster = realRoster
 			online.chatReset()
 			main.f_default()
 		end
@@ -238,8 +264,6 @@ local function playMatch(s)
 	getSessionWarning()
 	online.single, online.picked, online.names = false, nil, nil
 	online.locked = {}
-	modifyGameOption('Options.Tag.Min', tagMin)
-	modifyGameOption('Options.Tag.Max', tagMax)
 	restore()
 	esc(false)
 	send('result ' .. s.n .. ' ' .. r)
@@ -271,6 +295,9 @@ function online.session(cmd)
 				s = state()
 				before, cmd, t0 = s.id, 'leave', os.time()
 			end
+		elseif fresh and s.mode == 'loading' and s.warm == '1' and not online.noWarm then
+			online.warmUp()
+			s = state()
 		elseif fresh and s.mode == 'loading' then
 			online.loadingScreen(s)
 			if esc() or ui.padB() then
@@ -279,7 +306,7 @@ function online.session(cmd)
 				before, cmd, t0 = s.id, 'leave', os.time()
 			end
 		elseif fresh and s.mode == 'play' and not done[s.n] then
-			done[s.n] = true
+			done[s.n], online.noWarm = true, false
 			playMatch(s)
 			resetKey()
 			s = state()

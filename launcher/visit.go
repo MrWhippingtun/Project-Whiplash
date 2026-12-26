@@ -57,6 +57,7 @@ func (r *room) visit(key string) error {
 	if _, err := r.greet(p, "look"); err != nil {
 		return err
 	}
+	r.custom = true
 	if err := r.swapRosters(p, true); err != nil {
 		return err
 	}
@@ -94,7 +95,7 @@ func (r *room) visit(key string) error {
 				if err := sendMsg(p, msg{T: "get", ID: x.ID}); err != nil {
 					return err
 				}
-				if err := r.trade(p, func(pct, line string) {
+				if err := r.trade(p, func(pct, line string, _ bool) {
 					r.a.set("view", map[string]string{"vs": name, "news": line, "pct": pct})
 				}, x); err != nil {
 					return err
@@ -132,7 +133,7 @@ func (a *app) visited(code string) {
 		return
 	}
 	defer p.kill()
-	r := &room{a: a, mode: "look", ctx: ctx, cancel: stop, in: make(chan msg, 1)}
+	r := &room{a: a, mode: "look", custom: true, ctx: ctx, cancel: stop, in: make(chan msg, 1)}
 	if h, err := r.greet(p, ""); err != nil || h.Mode != "look" || r.swapRosters(p, false) != nil {
 		return
 	}
