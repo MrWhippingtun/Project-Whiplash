@@ -79,58 +79,81 @@ ignoreHitPause if !isHelper {
 	}
 }
 
-# OVERDRIVE: getting hit fills a meter of three bars (_od, 0 to 3000). When it
-# is full, one button (d) starts ten seconds of fast power and slow healing.
+# OVERDRIVE: a meter of three bars (_od, 0 to 3000) that fills when you get hit
+# and, slower, when you hit somebody. When it is full, one button (d) starts 15
+# seconds of fast power and slow healing, and breaks you out of any attack.
 # Bosses have their own powers instead. pick.lua draws the meter.
-ignoreHitPause if !isHelper && map(_boss) <= 0 {
-	if roundState != 2 || !alive || life <= 0 {
-		map(_od_prev) := life;
-		map(_od_on) := 0;
+
+# everybody counts the damage they take, so the attacker can read it
+ignoreHitPause if !isHelper {
+	if roundState = 2 && life < map(_od_prev) {
+		map(_od_hurt) := map(_od_prev) - life;
+		map(_od_total) := map(_od_total) + map(_od_hurt);
 	} else {
-		let hurt = max(0, map(_od_prev) - life);
-		map(_od_prev) := life;
-		if map(_od_on) > 0 {
-			if pauseTime = 0 {
-				map(_od_on) := map(_od_on) - 1;
-				# full power in about five seconds, 15% health over all ten
-				powerAdd{value: ceil(powerMax / 300.0)}
-				if map(_od_on) % 40 = 0 && life < lifeMax {
-					lifeAdd{value: ceil(lifeMax * 0.01); absolute: 1; kill: 0}
-					map(_od_prev) := life;
-				}
+		map(_od_hurt) := 0;
+	}
+	map(_od_prev) := life;
+}
+
+ignoreHitPause if !isHelper && map(_boss) <= 0 {
+	# damage dealt since the last frame; start over when the enemies changed
+	let sum = 0;
+	let who = 0;
+	let mine = 0;
+	let i = 0;
+	while $i < numEnemy {
+		let sum = $sum + enemy($i), map(_od_total);
+		let who = $who * 7 + enemy($i), playerNo;
+		if enemy($i), getHitVar(playerNo) = playerNo {
+			let mine = 1;
+		}
+		let i = $i + 1;
+	}
+	let dealt = 0;
+	if $who = map(_od_who) && $mine && !standby {
+		let dealt = max(0, $sum - map(_od_seen));
+	}
+	map(_od_who) := $who;
+	map(_od_seen) := $sum;
+	if roundState != 2 || !alive || life <= 0 {
+		map(_od_on) := 0;
+		map(_od_burst) := 0;
+	} else if map(_od_on) > 0 {
+		if pauseTime = 0 {
+			map(_od_on) := map(_od_on) - 1;
+			# full power in about five seconds, 15% health over all fifteen
+			powerAdd{value: ceil(powerMax / 300.0)}
+			if map(_od_on) % 60 = 0 && life < lifeMax {
+				lifeAdd{value: ceil(lifeMax * 0.01); absolute: 1; kill: 0}
+				map(_od_prev) := life;
 			}
-			palFx{time: 2; add: 0, 22 + floor(14 * sin(gameTime * 0.2)), 45 + floor(25 * sin(gameTime * 0.2))}
-			if gameTime % 20 = 0 {
-				afterImage{time: 22; length: 10; timegap: 1; framegap: 4; trans: add; palcolor: 128; palbright: 0, 30, 60; palcontrast: 80, 170, 220; palmul: 0.8, 0.9, 0.95}
+		}
+		palFx{time: 2; add: 0, 22 + floor(14 * sin(gameTime * 0.2)), 45 + floor(25 * sin(gameTime * 0.2))}
+		if gameTime % 20 = 0 {
+			afterImage{time: 22; length: 10; timegap: 1; framegap: 4; trans: add; palcolor: 128; palbright: 0, 30, 60; palcontrast: 80, 170, 220; palmul: 0.8, 0.9, 0.95}
+		}
+	} else {
+		# full after losing 45% of your health, or dealing twice a health bar
+		map(_od) := min(3000, map(_od) + (map(_od_hurt) * 6667.0 + $dealt * 1500.0) / lifeMax);
+		let caught = moveType = H || stateOwner, id != id;
+		let go = 0;
+		if map(_od) >= 3000 && !standby {
+			if aiLevel > 0 {
+				let go = random < cond($caught, 20, 5);
+			} else {
+				let go = inputTime(d) = [1, 15];
 			}
-		} else {
-			# three full bars after losing 45% of your health
-			if $hurt > 0 {
-				map(_od) := min(3000, map(_od) + $hurt * 6667.0 / lifeMax);
-			}
-			let go = 0;
-			if map(_od) >= 3000 {
-				if aiLevel > 0 {
-					let go = random < 8;
-				} else {
-					let go = inputTime(d) = 1;
-				}
-			}
-			if $go {
-				map(_od) := 0;
-				map(_od_on) := 600;
-				envShake{time: 20; freq: 60; ampl: -7}
-				palFx{time: 25; add: 120, 200, 255; sinadd: 60, 60, 60, 8}
+		}
+		if $go {
+			map(_od) := 0;
+			map(_od_on) := 900;
+			envShake{time: 20; freq: 60; ampl: -7}
+			palFx{time: 25; add: 120, 200, 255; sinadd: 60, 60, 60, 8}
+			if $caught {
+				map(_od_burst) := 45;
 			}
 		}
 	}
-}
-
-# Bosses are bigger, GIANT ones a lot. What can be hit grows with the picture.
-ignoreHitPause if !isHelper && map(_boss) > 0 {
-	let big = cond(map(_boss_giant) > 0, 1.5, 1.2);
-	angleDraw{scale: $big, $big}
-	transformClsn{scale: $big, $big}
 }
 
 # Boss powers. The menus set _boss = 1 and one map per power; _boss_extra is
@@ -146,11 +169,16 @@ ignoreHitPause if !isHelper && map(_boss) > 0 && roundState = 2 && alive {
 		else if map(_boss_extra) = 2 { map(_boss_speed) := 1; }
 		else if map(_boss_extra) = 3 { map(_boss_rage) := 1; }
 		else if map(_boss_extra) = 4 { map(_boss_vampire) := 1; }
-		else if map(_boss_extra) = 5 { map(_boss_giant) := 1; }
+		else if map(_boss_extra) = 5 { map(_boss_iron) := 1; }
 		else if map(_boss_extra) = 6 { map(_boss_power) := 1; }
 		else if map(_boss_extra) = 7 { map(_boss_vanish) := 1; }
 		envShake{time: 30; freq: 60; ampl: -8}
 		palFx{time: 40; add: 200, 40, 40; sinadd: 80, 0, 0, 10}
+	}
+	# IRON SKIN: a third of the damage doesn't count
+	if map(_boss_iron) > 0 && $pain > 0 && life > 0 {
+		lifeAdd{value: floor($pain * 0.33); absolute: 1}
+		map(_boss_prev) := life;
 	}
 	# ARMOR: hits hurt but don't stagger, until it breaks
 	if map(_boss_armor) > 0 {
@@ -187,9 +215,9 @@ ignoreHitPause if !isHelper && map(_boss) > 0 && roundState = 2 && alive {
 			afterImage{time: 24; length: 12; timegap: 1; framegap: 3; trans: add; palcolor: 128; palbright: 0, 20, 60; palcontrast: 90, 130, 220; palmul: 0.8, 0.85, 0.95}
 		}
 	}
-	# BERSERK and GIANT hit harder
-	if map(_boss_rage) > 0 || map(_boss_giant) > 0 {
-		attackMulSet{value: 1.0 + 0.35 * (map(_boss_rage) > 0) + 0.15 * (map(_boss_giant) > 0)}
+	# BERSERK hits harder
+	if map(_boss_rage) > 0 {
+		attackMulSet{value: 1.35}
 	}
 	if map(_boss_rage) > 0 && map(_boss_broken) <= 0 {
 		palFx{time: 2; add: 50 + floor(35 * sin(gameTime * 0.15)), 0, 0}
@@ -217,4 +245,49 @@ ignoreHitPause if !isHelper && map(_boss) > 0 && roundState = 2 && alive {
 	if map(_boss_vanish) > 0 && gameTime % 540 < 120 && moveType != H {
 		trans{trans: addalpha; alpha: 40, 216}
 	}
+}
+
+# The burst: nothing can hold or hit you for a moment, and whoever was attacking
+# is thrown back. Last in this file, because changing state ends it.
+ignoreHitPause if isHelper {
+	if root, map(_od_shock) > 0 && numTarget > 0 {
+		targetDrop{}
+	}
+} else if roundState = 2 && alive && life > 0 {
+	if map(_od_shock) > 0 {
+		if pauseTime = 0 {
+			map(_od_shock) := map(_od_shock) - 1;
+		}
+		# somebody who was never hit has no gravity of their own in this state
+		if stateNo = 5050 && getHitVar(yAccel) <= 0 && pauseTime = 0 {
+			velAdd{y: const240p(0.4)}
+		}
+	} else if map(_od_burst) <= 0 {
+		let i = 0;
+		while $i < numEnemy {
+			if enemy($i), map(_od_burst) > 0 && map(_od_shock) <= 0 && moveType != H &&
+				(moveType = A || abs(enemy($i), pos x - pos x) < const240p(110)) {
+				map(_od_shock) := 60;
+				map(_od_away) := cond((enemy($i), pos x - pos x) * facing >= 0, -1, 1);
+			}
+			let i = $i + 1;
+		}
+		if map(_od_shock) > 0 {
+			targetDrop{}
+			velSet{x: map(_od_away) * const240p(4.5); y: const240p(-5)}
+			selfState{value: 5050; ctrl: 0}
+		}
+	}
+	if map(_od_burst) > 0 {
+		if pauseTime = 0 {
+			map(_od_burst) := map(_od_burst) - 1;
+		}
+		notHitBy{value: SCA; time: 2}
+		if moveType = H || stateOwner, id != id {
+			velSet{x: 0; y: cond(pos y < 0, const240p(-2), 0)}
+			selfState{value: cond(pos y < 0, 50, 0); ctrl: 1}
+		}
+	}
+} else {
+	map(_od_shock) := 0;
 }

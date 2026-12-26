@@ -298,7 +298,7 @@ end
 local tips = {
 	'Hold away from your opponent to block.',
 	'No hit can take more than 30% of your health.',
-	'Getting hit fills your OVERDRIVE. At three bars, press ' .. (gameOption('Keys_P1.d') or 'e'):upper() .. ' (LB)!',
+	'OVERDRIVE full? Press ' .. (gameOption('Keys_P1.d') or 'e'):upper() .. ' (LB) to burst out of any attack!',
 	'Press T in an online fight to chat.',
 	'Each attack button picks a different colour.',
 	'Drop characters into the chars folder to add them.',
@@ -393,7 +393,7 @@ online.powers = {
 	{'_boss_speed', 'SUPER SPEED', 'Much faster', {90, 170, 255}},
 	{'_boss_rage', 'BERSERK', 'Hits a lot harder', {255, 70, 60}},
 	{'_boss_vampire', 'VAMPIRE', 'Heals when it hurts you', {200, 80, 220}},
-	{'_boss_giant', 'GIANT', 'Bigger and stronger', {255, 140, 50}},
+	{'_boss_iron', 'IRON SKIN', 'Takes a third less damage', {255, 140, 50}},
 	{'_boss_power', 'ENDLESS METER', 'Supers all the time', {110, 230, 120}},
 	{'_boss_vanish', 'VANISH', 'Keeps turning invisible', {190, 190, 210}},
 }
@@ -425,7 +425,7 @@ hook.add('loop', 'overdrive', function()
 			plate(x - 4, y - 4, W + 8, 22, 8, 8, 18, 210)
 			for i = 0, 2 do
 				local w = W / 3 - 4
-				local k = on > 0 and math.max(0, math.min(1, on / 200 - i)) or math.max(0, math.min(1, v / 1000 - i))
+				local k = on > 0 and math.max(0, math.min(1, on / 300 - i)) or math.max(0, math.min(1, v / 1000 - i))
 				local bx = x + i * (W / 3) + 2
 				plate(bx, y, w, 14, 40, 38, 60)
 				if on > 0 then plate(bx, y, w * k, 14, flash and 210 or 90, 250, 255)
@@ -441,7 +441,7 @@ hook.add('loop', 'overdrive', function()
 			end
 			-- a new bar, all three, or go
 			local bars, was = math.floor(v / 1000), od[n] or {bars = math.floor(v / 1000), on = on}
-			if on > 0 and was.on <= 0 then shout('OVERDRIVE!', name .. ' recharges for 10 seconds', {110, 230, 255}, 75)
+			if on > 0 and was.on <= 0 then shout(map('_od_burst') > 0 and 'BURST!' or 'OVERDRIVE!', name .. ' recharges for 15 seconds', {110, 230, 255}, 75)
 			elseif bars > was.bars and me then snd(bars == 3 and 'done' or 'move') end
 			od[n] = {bars = bars, on = on}
 		end
@@ -462,6 +462,21 @@ hook.add('loop', 'boss', function()
 		t0 = 1
 		shout(b.level and 'BOSS  LEVEL ' .. b.level or 'BOSS BATTLE', 'Beat it to unlock level ' .. ((b.level or 0) + 1), {255, 80, 70}, 170)
 		if not b.level then big.b = 'You two against one' end
+	end
+	-- BOSS, floating over its head
+	if hp > 0 and rs == 2 then
+		local W = wide and 1280 or 960
+		local k = 3 * cameraZoom() -- positions are in 240ths of the height
+		local tall = math.max(const('size.height'), -const('size.head.pos.y')) * 320 / localCoordX()
+		local bx = (1280 - W) / 2 + screenPosX() * k
+		local by = math.max(150, (screenPosY() - tall * 1.15) * k - 14 + 4 * math.sin(gameTime() / 12))
+		bx = math.max((1280 - W) / 2 + 50, math.min((1280 + W) / 2 - 50, bx))
+		rectSetLayerno(box, 2)
+		plate(bx - 44, by - 26, 88, 32, 255, 70, 60)
+		plate(bx - 41, by - 23, 82, 26, 20, 8, 14)
+		for i = 0, 3 do plate(bx - 8 + i * 2, by + 6 + i * 2, 16 - i * 4, 2, 255, 70, 60) end
+		rectSetLayerno(box, 0)
+		say('BOSS', bx, by - 2, 0.95, 0, 255, 90, 75, 2)
 	end
 	-- what just happened
 	if mad > had.mad then
