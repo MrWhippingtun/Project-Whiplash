@@ -63,7 +63,7 @@ func TestHandshakeAndFriends(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		apps[i] = &app{home: t.TempDir(), board: s.URL}
+		apps[i] = &app{home: tempDir(t), board: s.URL}
 		apps[i].useAccount(c)
 	}
 	hb, _ := newBoard(s.URL, "ABCD-2345")
@@ -93,7 +93,7 @@ func TestHandshakeAndFriends(t *testing.T) {
 	}
 	// both add each other from "played recently"
 	for _, a := range apps {
-		a.dir = t.TempDir()
+		a.dir = tempDir(t)
 		os.MkdirAll(a.dir+"/save/online", 0o755)
 		go a.stayOnline(ctx)
 		a.friendCommand(a.acct, "add", "")
@@ -123,7 +123,7 @@ func TestAddByUsername(t *testing.T) {
 	var apps [2]*app
 	for i, n := range []string{"Charlie", "Delta_1"} {
 		c, _ := signIn(n, "correct horse")
-		a := &app{home: t.TempDir(), dir: t.TempDir(), board: s.URL}
+		a := &app{home: tempDir(t), dir: tempDir(t), board: s.URL}
 		os.MkdirAll(a.dir+"/save/online", 0o755)
 		a.useAccount(c)
 		apps[i] = a

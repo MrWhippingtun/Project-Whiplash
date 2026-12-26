@@ -45,7 +45,7 @@ func TestAccount(t *testing.T) {
 			t.Error("weak password", p)
 		}
 	}
-	a := &app{home: t.TempDir()}
+	a := &app{home: tempDir(t)}
 	if err := a.useAccount(a1); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestTamper(t *testing.T) {
 	owner, _ := signIn("owner", "correct horse")
 	other, _ := signIn("other", "correct horse")
 	defer func(k string) { ownerKey = k }(ownerKey)
-	a := &app{base: t.TempDir(), home: t.TempDir(), official: manifest{}}
+	a := &app{base: tempDir(t), home: tempDir(t), official: manifest{}}
 	ownerKey = ""
 	if !a.filesGood() {
 		t.Fatal("no owner, no check")
@@ -122,7 +122,7 @@ func TestTamper(t *testing.T) {
 }
 
 func TestOnlineNeedsAccount(t *testing.T) {
-	a := &app{home: t.TempDir(), dir: t.TempDir()}
+	a := &app{home: tempDir(t), dir: tempDir(t)}
 	os.MkdirAll(a.dir+"/save/online", 0o755)
 	if !a.social("ranked") || a.st["mode"] != "over" || a.social("leave") {
 		t.Fatal("gate")

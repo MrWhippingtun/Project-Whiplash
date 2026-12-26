@@ -129,7 +129,7 @@ func TestCodeAndNotes(t *testing.T) {
 
 // Originals must never change, even when a copy is rebuilt.
 func TestOriginalsSafe(t *testing.T) {
-	d := t.TempDir()
+	d := tempDir(t)
 	w := func(p, s string) {
 		os.MkdirAll(filepath.Dir(filepath.Join(d, p)), 0o755)
 		os.WriteFile(filepath.Join(d, p), []byte(s), 0o644)
@@ -179,7 +179,7 @@ func TestResults(t *testing.T) {
 			t.Error(x)
 		}
 	}
-	a := &app{home: t.TempDir(), me: profile{Rating: 1000}}
+	a := &app{home: tempDir(t), me: profile{Rating: 1000}}
 	if d := a.rate(true, 1000); d != 16 {
 		t.Error(d)
 	}
@@ -226,7 +226,7 @@ func TestMods(t *testing.T) {
 	if err != nil || len(m) != 1 || strings.Contains(m[0].Name, "|") {
 		t.Error(m, err)
 	}
-	d := filepath.Join(t.TempDir(), "x")
+	d := filepath.Join(tempDir(t), "x")
 	z := zipOf(map[string]string{"ryu/ryu.def": "hi"})
 	if err := unpackMod(z, z.Size(), d, "character"); err != nil {
 		t.Error(err)
@@ -326,7 +326,7 @@ func TestChat(t *testing.T) {
 	if len(cleanChat(strings.Repeat("a b", 90))) > chatMax {
 		t.Error("too long")
 	}
-	a := &app{dir: t.TempDir()}
+	a := &app{dir: tempDir(t)}
 	os.MkdirAll(filepath.Join(a.dir, "save", "online"), 0o755)
 	a.chatIn("A#1", "hi")
 	a.chatIn("A#1", "flood")
@@ -340,7 +340,7 @@ func TestUpdate(t *testing.T) {
 	if strings.TrimSpace(string(v)) != version {
 		t.Fatal("VERSION and main.go disagree, so players would not get the update")
 	}
-	srv, dir := t.TempDir(), t.TempDir()
+	srv, dir := tempDir(t), tempDir(t)
 	h := httptest.NewServer(http.FileServer(http.Dir(srv)))
 	defer h.Close()
 	trust := func(s string) bool { return strings.HasPrefix(s, h.URL+"/") }
@@ -379,7 +379,7 @@ func TestAdded(t *testing.T) {
 			t.Error(p)
 		}
 	}
-	dir := t.TempDir()
+	dir := tempDir(t)
 	a := &app{base: dir, home: dir}
 	put := func(p string) {
 		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o755)
@@ -408,7 +408,7 @@ func TestAdded(t *testing.T) {
 }
 
 func TestStartersAlwaysThere(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	a := &app{base: dir, home: filepath.Join(dir, "online_play"), official: manifest{"chars/kfm/kfm.def": {P: "chars/kfm/kfm.def", H: h1}, "data/x": {P: "data/x", H: h1}}, offPath: map[string]string{}}
 	os.MkdirAll(filepath.Join(dir, "chars", "kfm720"), 0o755)
 	if err := a.addStarters(); err != nil {
@@ -442,7 +442,7 @@ func TestStartersAlwaysThere(t *testing.T) {
 }
 
 func TestIcons(t *testing.T) {
-	a := &app{base: t.TempDir(), home: t.TempDir(), official: manifest{}, offPath: map[string]string{}}
+	a := &app{base: tempDir(t), home: tempDir(t), official: manifest{}, offPath: map[string]string{}}
 	if err := a.addStarters(); err != nil {
 		t.Fatal(err)
 	}
@@ -468,4 +468,15 @@ func TestSetKeys(t *testing.T) {
 	if got != "[Keys_P1]\r\na = f\r\nb = k\r\n[Keys_P2]\r\na = j\r\n" {
 		t.Errorf("%q", got)
 	}
+}
+
+// tempDir is t.TempDir without failing when a room that is just closing still
+// writes a last file while it is being removed.
+func tempDir(t *testing.T) string {
+	d, err := os.MkdirTemp("", "whiplash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(d) })
+	return d
 }

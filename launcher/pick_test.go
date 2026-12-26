@@ -49,7 +49,7 @@ func TestPickAndLoad(t *testing.T) {
 	var apps [2]*app
 	for i, n := range []string{"Echo", "Foxtrot"} {
 		c, _ := signIn(n, "correct horse")
-		a := &app{base: t.TempDir(), home: t.TempDir(), dir: t.TempDir(), board: s.URL, official: manifest{}, offPath: map[string]string{}}
+		a := &app{base: tempDir(t), home: tempDir(t), dir: tempDir(t), board: s.URL, official: manifest{}, offPath: map[string]string{}}
 		a.cache = filepath.Join(a.home, "downloads")
 		os.MkdirAll(a.dir+"/save/online", 0o755)
 		a.useAccount(c)
