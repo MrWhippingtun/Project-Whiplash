@@ -498,3 +498,20 @@ func TestTidyAdded(t *testing.T) {
 		t.Fatalf("%q", b)
 	}
 }
+
+func TestNewDefaults(t *testing.T) {
+	o := newDefaults([]kv{{"Options", "Time", "99"}, {"Keys_P1", "d", "p"}})
+	if o[0].V != "180" || o[1].V != "e" {
+		t.Error(o)
+	}
+	o = newDefaults([]kv{{"Options", "Time", "60"}, {"Keys_P1", "d", "p"}, {"Keys_P1", "a", "e"}})
+	if o[0].V != "60" || o[1].V != "p" {
+		t.Error("changed the player's own choice", o)
+	}
+	a := &app{base: tempDir(t)}
+	os.MkdirAll(filepath.Join(a.base, "data"), 0o755)
+	os.WriteFile(filepath.Join(a.base, "data", "common.cmd"), []byte("name = \"TagShiftBack\"\r\ncommand = d\r\nname = \"TagShiftFwd\"\r\ncommand = w\r\n"), 0o644)
+	if s := string(a.commonCommands()); strings.Contains(s, "= d") || !strings.Contains(s, "= w") {
+		t.Errorf("%q", s)
+	}
+}

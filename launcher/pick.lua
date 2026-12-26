@@ -298,6 +298,7 @@ end
 local tips = {
 	'Hold away from your opponent to block.',
 	'No hit can take more than 30% of your health.',
+	'Getting hit fills your OVERDRIVE. At three bars, press ' .. (gameOption('Keys_P1.d') or 'e'):upper() .. ' (LB)!',
 	'Press T in an online fight to chat.',
 	'Each attack button picks a different colour.',
 	'Drop characters into the chars folder to add them.',
@@ -402,6 +403,50 @@ local function shout(a, b, c, time)
 	local c = motif.select_info.p1.cursor.done.default or motif.select_info.p1.cursor.done
 	if c and c.snd then sndPlay(motif.Snd, c.snd[1], c.snd[2]) end
 end
+-- The overdrive meter: three bars that fill up when you get hit.
+local od = {}
+hook.add('loop', 'overdrive', function()
+	if online.warm then return end
+	local wide = gameWidth() / gameHeight() > 1.5
+	local edge = wide and 22 or 186
+	local mine = online.fighting and online.myChar or 1
+	if roundState() < 2 then od = {} end
+	if roundState() < 2 or roundState() > 3 then return end
+	for n = 1, 4 do
+		if player(n) and map('_boss') <= 0 then
+			local v, on, name, tagged = map('_od'), map('_od_on'), displayName(), teamMode() == 'tag'
+			-- in a tag team you play both, so the hint follows the one fighting
+			local me = n == mine
+			if tagged and not (online.coop(online.last or {}) and online.fighting) then me = (n - mine) % 2 == 0 and not standby() end
+			local left, W = n % 2 == 1, 270
+			local x, y = left and edge or 1280 - edge - W, n > 2 and 604 or 646
+			local flash = math.floor(gameTime() / 8) % 2 == 0
+			rectSetLayerno(box, 2)
+			plate(x - 4, y - 4, W + 8, 22, 8, 8, 18, 210)
+			for i = 0, 2 do
+				local w = W / 3 - 4
+				local k = on > 0 and math.max(0, math.min(1, on / 200 - i)) or math.max(0, math.min(1, v / 1000 - i))
+				local bx = x + i * (W / 3) + 2
+				plate(bx, y, w, 14, 40, 38, 60)
+				if on > 0 then plate(bx, y, w * k, 14, flash and 210 or 90, 250, 255)
+				elseif v >= 3000 then plate(bx, y, w, 14, 255, flash and 235 or 120, flash and 130 or 40)
+				else plate(bx, y, w * k, 14, k >= 1 and 255 or 215, k >= 1 and 150 or 95, 40) end
+			end
+			rectSetLayerno(box, 0)
+			local side, tx = left and 1 or -1, left and x or x + W
+			if on > 0 then say('OVERDRIVE  ' .. math.ceil(on / 60), tx, y - 9, 0.75, side, 120, 230, 255, 2)
+			elseif v >= 3000 then
+				local key = ui.pad and 'LB' or gameOption('Keys_P1.d'):upper()
+				say(me and 'PRESS ' .. key .. ' FOR OVERDRIVE!' or 'OVERDRIVE READY', tx, y - 9, me and flash and 0.8 or 0.7, side, 255, 225, 120, 2)
+			end
+			-- a new bar, all three, or go
+			local bars, was = math.floor(v / 1000), od[n] or {bars = math.floor(v / 1000), on = on}
+			if on > 0 and was.on <= 0 then shout('OVERDRIVE!', name .. ' recharges for 10 seconds', {110, 230, 255}, 75)
+			elseif bars > was.bars and me then snd(bars == 3 and 'done' or 'move') end
+			od[n] = {bars = bars, on = on}
+		end
+	end
+end)
 hook.add('loop', 'boss', function()
 	local b = online.boss
 	if b == nil or online.warm or not player(2) then return end
@@ -409,7 +454,7 @@ hook.add('loop', 'boss', function()
 	local wide = gameWidth() / gameHeight() > 1.5
 	local broken, plates, mad, hp = map('_boss_broken'), map('_boss_plates'), map('_boss_mad'), life()
 	if rs < 2 then
-		big, t0 = nil, 0
+		t0 = 0
 		had = {broken = 0, mad = 0, dead = false}
 		return
 	end
@@ -453,7 +498,10 @@ hook.add('loop', 'boss', function()
 		end
 	end
 	if mad == 0 and rs == 2 then say('? at half health', right - 14, y + 20, 0.6, -1, 170, 170, 190, 2) end
-	-- the big message slams in, then fades out of the way
+end)
+-- the big message slams in, then gets out of the way
+hook.add('loop', 'shout', function()
+	if roundState() < 2 then big = nil end
 	if big then
 		big.t = big.t + 1
 		local k = big.t < 9 and 5 - big.t * 0.3 or 2.4

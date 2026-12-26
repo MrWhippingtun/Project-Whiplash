@@ -79,6 +79,60 @@ ignoreHitPause if !isHelper {
 	}
 }
 
+# OVERDRIVE: getting hit fills a meter of three bars (_od, 0 to 3000). When it
+# is full, one button (d) starts ten seconds of fast power and slow healing.
+# Bosses have their own powers instead. pick.lua draws the meter.
+ignoreHitPause if !isHelper && map(_boss) <= 0 {
+	if roundState != 2 || !alive || life <= 0 {
+		map(_od_prev) := life;
+		map(_od_on) := 0;
+	} else {
+		let hurt = max(0, map(_od_prev) - life);
+		map(_od_prev) := life;
+		if map(_od_on) > 0 {
+			if pauseTime = 0 {
+				map(_od_on) := map(_od_on) - 1;
+				# full power in about five seconds, 15% health over all ten
+				powerAdd{value: ceil(powerMax / 300.0)}
+				if map(_od_on) % 40 = 0 && life < lifeMax {
+					lifeAdd{value: ceil(lifeMax * 0.01); absolute: 1; kill: 0}
+					map(_od_prev) := life;
+				}
+			}
+			palFx{time: 2; add: 0, 22 + floor(14 * sin(gameTime * 0.2)), 45 + floor(25 * sin(gameTime * 0.2))}
+			if gameTime % 20 = 0 {
+				afterImage{time: 22; length: 10; timegap: 1; framegap: 4; trans: add; palcolor: 128; palbright: 0, 30, 60; palcontrast: 80, 170, 220; palmul: 0.8, 0.9, 0.95}
+			}
+		} else {
+			# three full bars after losing 45% of your health
+			if $hurt > 0 {
+				map(_od) := min(3000, map(_od) + $hurt * 6667.0 / lifeMax);
+			}
+			let go = 0;
+			if map(_od) >= 3000 {
+				if aiLevel > 0 {
+					let go = random < 8;
+				} else {
+					let go = inputTime(d) = 1;
+				}
+			}
+			if $go {
+				map(_od) := 0;
+				map(_od_on) := 600;
+				envShake{time: 20; freq: 60; ampl: -7}
+				palFx{time: 25; add: 120, 200, 255; sinadd: 60, 60, 60, 8}
+			}
+		}
+	}
+}
+
+# Bosses are bigger, GIANT ones a lot. What can be hit grows with the picture.
+ignoreHitPause if !isHelper && map(_boss) > 0 {
+	let big = cond(map(_boss_giant) > 0, 1.5, 1.2);
+	angleDraw{scale: $big, $big}
+	transformClsn{scale: $big, $big}
+}
+
 # Boss powers. The menus set _boss = 1 and one map per power; _boss_extra is
 # the power gained at half health. Everything lives in maps, so both players'
 # games always agree.
@@ -139,9 +193,6 @@ ignoreHitPause if !isHelper && map(_boss) > 0 && roundState = 2 && alive {
 	}
 	if map(_boss_rage) > 0 && map(_boss_broken) <= 0 {
 		palFx{time: 2; add: 50 + floor(35 * sin(gameTime * 0.15)), 0, 0}
-	}
-	if map(_boss_giant) > 0 {
-		angleDraw{scale: 1.3, 1.3}
 	}
 	# VAMPIRE: gets back part of the damage it deals
 	if map(_boss_vampire) > 0 {

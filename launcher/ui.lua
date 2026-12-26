@@ -294,7 +294,7 @@ function menu.f_run()
 	if cfg and menu.itemname == '' and options.modified then
 		options.f_saveCfg(false)
 		options.modified = false
-		for _, k in ipairs({'up', 'down', 'left', 'right', 'a', 'b', 'c', 'x', 'y', 'z', 'start', 'w'}) do
+		for _, k in ipairs({'up', 'down', 'left', 'right', 'a', 'b', 'c', 'x', 'y', 'z', 'start', 'w', 'd'}) do
 			online.send('key ' .. k .. ' ' .. gameOption('Keys_P1.' .. k))
 		end
 	end

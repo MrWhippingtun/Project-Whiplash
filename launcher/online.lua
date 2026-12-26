@@ -108,7 +108,7 @@ local function pickedFight(s)
 	local d = {stage = s.stage, refs = {{}, {}}, pals = {{}, {}}}
 	local kind = s.kind or ''
 	if kind:match('^bots') then d.modes = {1, 1}
-	elseif kind:match('^boss') then d.modes, d.boss = {1, 0}, {life = 4000, ai = 6}
+	elseif kind:match('^boss') then d.modes, d.boss = {1, 0}, {life = 5000, ai = 6}
 		d.boss.powers = {}
 		for p in (s.powers or '1234'):gmatch('%d') do table.insert(d.boss.powers, tonumber(p)) end
 	elseif kind:match('^tag') or kind:match('^duo') then d.modes = {3, 3} end
@@ -136,6 +136,16 @@ function launchFight(data)
 		data.stage = online.picked.stage
 	end
 	return origLaunch(data)
+end
+
+-- The timer is the same three minutes in a tag fight (the engine doubles it).
+local realRounds = start.f_setRounds
+function start.f_setRounds(...)
+	local k = 'Options.Tag.TimeScaling'
+	local v = gameOption(k)
+	modifyGameOption(k, 0)
+	realRounds(...)
+	modifyGameOption(k, v)
 end
 
 -- Both people on one side against the computer?
@@ -208,7 +218,9 @@ local function playMatch(s)
 	local mine = {}
 	for k, v in pairs({['Video.FightAspectWidth'] = -1, ['Video.FightAspectHeight'] = -1, ['Netplay.RollbackNetcode'] = true,
 		-- the stock 3 seconds is too short for a PC that stops to load a big stage
-		['Netplay.Rollback.DisconnectTimeout'] = 10000, ['Netplay.Rollback.DisconnectNotifyStart'] = 2000}) do
+		['Netplay.Rollback.DisconnectTimeout'] = 10000, ['Netplay.Rollback.DisconnectNotifyStart'] = 2000,
+		-- longer fights: double health and three minutes a round
+		['Options.Life'] = 200, ['Options.Time'] = 180}) do
 		mine[k] = gameOption(k)
 		modifyGameOption(k, v)
 	end
@@ -263,6 +275,8 @@ local function playMatch(s)
 			main.coop, main.cpuSide[2] = bots, bots
 			if online.boss then online.oneRound() end
 			online.fighting = true
+			-- which fighter is yours: the overdrive hint goes next to it
+			online.myChar = host and 1 or bots and 3 or 2
 			online.chatStart()
 			f()
 			online.fighting = false
@@ -433,7 +447,8 @@ end
 hook.add('start.f_selectLoading.member', 'boss', function(v)
 	if online.boss and v == (start.p[2].t_selected or {})[1] then
 		local b = online.boss
-		v.life, v.lifeMax, v.maps = b.life, b.life, {_boss = 1, _boss_prev = b.life, _boss_extra = b.powers[#b.powers]}
+		-- the engine multiplies the maximum by the health setting
+		v.life, v.lifeMax, v.maps = b.life, math.ceil(b.life * 100 / gameOption('Options.Life')), {_boss = 1, _boss_prev = b.life, _boss_extra = b.powers[#b.powers]}
 		for i = 1, #b.powers - 1 do v.maps[online.powers[b.powers[i]][1]] = 1 end
 	end
 end)

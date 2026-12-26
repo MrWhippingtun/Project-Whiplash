@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "0.9.0"
+const version = "0.10.0"
 
 //go:embed online.lua
 var luaMod string
@@ -307,7 +307,7 @@ func (a *app) settings() string {
 	if own == nil {
 		own = readCfg(filepath.Join(a.base, "save", "config.ini"))
 	}
-	own = defaultKeys(own)
+	own = newDefaults(defaultKeys(own))
 	states := setting(own, "Common", "States", "data/functions.zss, data/action.zss, data/demo.zss, data/dizzy.zss, data/guardbreak.zss, data/score.zss, data/system.zss, data/tag.zss, data/training.zss")
 	if !strings.Contains(states, "data/balance.zss") {
 		states += ", data/balance.zss"
@@ -327,6 +327,7 @@ func (a *app) extras(sel []byte, resume bool) map[string]out {
 	x := map[string]out{
 		a.selPath:                       {data: sel},
 		"data/balance.zss":              {data: balance},
+		"data/common.cmd":               {data: a.commonCommands()},
 		"data/title.sff":                {data: titleArt},
 		"font/game-menu.def":            {data: []byte(fontDef("Oswald SemiBold", "game-menu.ttf", 40))},
 		"font/game-name.def":            {data: []byte(fontDef("Oswald SemiBold", "game-menu.ttf", 36))},
@@ -585,12 +586,40 @@ func main() {
 func itoa(n int) string { return strconv.Itoa(n) }
 func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
 
-// Player 1: WASD to move, U I O / J K L to attack, P and Q for the two extra
-// buttons. Player 2 on the same keyboard: arrows and the number pad.
+// Player 1: WASD to move, U I O / J K L to attack, Q calls a teammate and E
+// is overdrive. Player 2 on the same keyboard: arrows and the number pad.
 var keys = map[string]string{
-	"Keys_P1": "up=w down=s left=a right=d x=u y=i z=o a=j b=k c=l d=p w=q start=RETURN",
+	"Keys_P1": "up=w down=s left=a right=d x=u y=i z=o a=j b=k c=l d=e w=q start=RETURN",
 	"Keys_P2": "up=UP down=DOWN left=LEFT right=RIGHT x=KP_4 y=KP_5 z=KP_6 a=KP_1 b=KP_2 c=KP_3 d=KP_7 w=KP_9 start=KP_ENTER",
 }
+
+// newDefaults moves settings still at an older version's default to today's:
+// three minute rounds, and E instead of P for overdrive.
+func newDefaults(cfg []kv) []kv {
+	free := true
+	for _, x := range cfg {
+		free = free && !(x.S == "Keys_P1" && strings.EqualFold(x.V, "e"))
+	}
+	o := append([]kv(nil), cfg...)
+	for i, x := range o {
+		if strings.EqualFold(x.S, "Options") && strings.EqualFold(x.K, "Time") && x.V == "99" {
+			o[i].V = "180"
+		}
+		if x.S == "Keys_P1" && x.K == "d" && x.V == "p" && free {
+			o[i].V = "e"
+		}
+	}
+	return o
+}
+
+// commonCommands is the engine's own list, except that button d no longer
+// calls a teammate as well (w does): it is the overdrive button.
+func (a *app) commonCommands() []byte {
+	b, _ := os.ReadFile(filepath.Join(a.base, "data", "common.cmd"))
+	return tagBack.ReplaceAll(b, []byte("${1}"))
+}
+
+var tagBack = regexp.MustCompile(`(name = "TagShiftBack"\r?\ncommand = )d`)
 
 // defaultKeys swaps in our controls unless the player picked their own.
 func defaultKeys(cfg []kv) []kv {

@@ -155,7 +155,7 @@ func (a *app) social(cmd string) bool {
 			a.saveProfile()
 			a.showSocial("Other players now see you as " + a.me.Disp + ".")
 		}
-	case "key up", "key down", "key left", "key right", "key a", "key b", "key c", "key x", "key y", "key z", "key start", "key w":
+	case "key up", "key down", "key left", "key right", "key a", "key b", "key c", "key x", "key y", "key z", "key start", "key w", "key d":
 		if len(arg(2)) < 1 || len(arg(2)) > 20 {
 			break
 		}

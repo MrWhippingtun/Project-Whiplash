@@ -19,7 +19,7 @@ local paused, row, told = false, 1, false
 local items = {'RESUME', 'CHANGE CONTROLS', 'FILL SCREEN / WINDOW  (F5)', 'LEAVE MATCH'}
 local controls, waiting = false, false
 local moves = {{'up', 'JUMP'}, {'down', 'CROUCH'}, {'left', 'LEFT'}, {'right', 'RIGHT'}, {'x', 'LIGHT PUNCH'}, {'y', 'MEDIUM PUNCH'},
-	{'z', 'HEAVY PUNCH'}, {'a', 'LIGHT KICK'}, {'b', 'MEDIUM KICK'}, {'c', 'HEAVY KICK'}, {'w', 'CALL TEAMMATE'}, {'start', 'START'}}
+	{'z', 'HEAVY PUNCH'}, {'a', 'LIGHT KICK'}, {'b', 'MEDIUM KICK'}, {'c', 'HEAVY KICK'}, {'w', 'CALL TEAMMATE'}, {'d', 'OVERDRIVE'}, {'start', 'START'}}
 -- gives a button a new key; a key already in use swaps places
 local function bind(i, key)
 	local old = gameOption('Keys_P1.' .. moves[i][1])
@@ -109,8 +109,8 @@ hook.add('loop', 'chat', function()
 			for i, v in ipairs(moves) do
 				if not controls then break end
 				local c = i == row and 255 or 170
-				put((i == row and '>  ' or '    ') .. v[2], 164 + i * 38, c, c, c, 440)
-				put(waiting and i == row and 'press a key...' or gameOption('Keys_P1.' .. v[1]):upper(), 164 + i * 38, c, c, c, 700)
+				put((i == row and '>  ' or '    ') .. v[2], 164 + i * 36, c, c, c, 440)
+				put(waiting and i == row and 'press a key...' or gameOption('Keys_P1.' .. v[1]):upper(), 164 + i * 36, c, c, c, 700)
 			end
 			put('ENTER  Change      ESC  Back', 658, 170, 170, 185, 440)
 			return
