@@ -515,3 +515,22 @@ func TestNewDefaults(t *testing.T) {
 		t.Errorf("%q", s)
 	}
 }
+
+func TestPad(t *testing.T) {
+	ini := "[Keys_P1]\r\nJoystick = -1\r\nup = w\r\na = j\r\nd = e\r\n[Joystick_P1]\r\nJoystick = 0\r\nup = DP_U\r\na = A\r\nd = LB\r\n[Joystick_P2]\r\nJoystick = 1\r\n[Joystick_P3]\r\nJoystick = 2\r\n"
+	want := strings.NewReplacer("Joystick = 0", "Joystick = 2", "Joystick = 2", "Joystick = 0").Replace(ini)
+	if s := setPad(ini, 3); s != want {
+		t.Errorf("%q", s)
+	}
+	if s := setPad(want, 1); s != ini {
+		t.Errorf("%q", s)
+	}
+	m := padKeys(parseINI(ini))
+	on := padState{Buttons: 0x1000 | 0x100, LY: 30000}.keys(m)
+	if len(on) != 3 || !on["j"] || !on["e"] || !on["w"] {
+		t.Error(m, on)
+	}
+	if on := (padState{LY: 4000, LT: 20}).keys(m); len(on) != 0 {
+		t.Error("a resting controller pressed", on)
+	}
+}

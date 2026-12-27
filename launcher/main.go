@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "0.10.1"
+const version = "0.10.2"
 
 //go:embed online.lua
 var luaMod string
@@ -87,8 +87,10 @@ type app struct {
 	acct     *account
 	smu      sync.Mutex // friends.json
 	visiting atomic.Bool
-	inFight  atomic.Bool // an online fight is on screen
-	unhear   func()      // restarts the live line to the notice board
+	inFight  atomic.Bool  // an online fight is on screen
+	pad      atomic.Int32 // the controller player 1 uses, from 1
+	relay    atomic.Bool  // press keys for the controller (pad.go)
+	unhear   func()       // restarts the live line to the notice board
 }
 
 type profile struct {
@@ -417,6 +419,8 @@ func (a *app) run() error {
 		od := filepath.Join(dir, "save", "online")
 		os.MkdirAll(od, 0o755)
 		a.writeKeys()
+		a.writePad()
+		a.relay.Store(false)
 		os.Remove(filepath.Join(od, "chat.txt"))
 		os.Remove(filepath.Join(od, "full.txt"))
 		if a.me.Full != "" {
@@ -461,6 +465,8 @@ func (a *app) run() error {
 		a.showSocial("")
 		c := exec.Command(filepath.Join(dir, filepath.FromSlash(a.exe)))
 		c.Dir = dir
+		// notices controllers plugged in later even when Windows sends no message
+		c.Env = append(os.Environ(), "SDL_JOYSTICK_THREAD=1")
 		started := time.Now().Add(-2 * time.Second)
 		if err := c.Start(); err != nil {
 			return fmt.Errorf("the game didn't start: %w", err)
@@ -478,6 +484,7 @@ func (a *app) run() error {
 		a.inFight.Store(false)
 		go watchMouse(ctx, dir, c.Process.Pid, a.fighting)
 		go catchEsc(ctx, c.Process.Pid, a.fighting)
+		go a.relayPad(ctx, dir, c.Process.Pid)
 		err := c.Wait()
 		cancel()
 		a.mu.Lock()

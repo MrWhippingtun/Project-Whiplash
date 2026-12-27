@@ -63,7 +63,7 @@ func (a *app) social(cmd string) bool {
 		online = true
 	case "friend":
 		online = len(w) == 1
-	case "acct", "friends", "publish", "keep", "full", "fight", "key", "copy", "bosswin":
+	case "acct", "friends", "publish", "keep", "full", "fight", "key", "copy", "bosswin", "pad":
 	default:
 		return false
 	}
@@ -164,6 +164,10 @@ func (a *app) social(cmd string) bool {
 		}
 		a.me.Keys[arg(1)] = arg(2)
 		a.saveProfile()
+	case "pad at":
+		a.pad.Store(int32(atoi(arg(2))))
+	case "pad relay":
+		a.relay.Store(arg(2) == "on")
 	case "fight on", "fight off":
 		a.inFight.Store(arg(1) == "on")
 	case "full on", "full off": // F5

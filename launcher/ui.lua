@@ -79,10 +79,94 @@ local moved, click, back, overRow = false, false, false, false
 local padHeld, padEdge = false, false
 local yHeld, yEdge = false, false
 ui.pad = false -- whether a controller was used last
+
+-- Controllers. The engine ties each player to the first, second... controller it
+-- saw, so one plugged in later, or with another already there, can end up as
+-- nobody's. The one that is used belongs to player 1 (see pad.go for online).
+local slots, dirs = {}, {} -- per player: which controller (from 0), D-pad or stick
+local moves = {DP = {'DP_U', 'DP_D', 'DP_L', 'DP_R'}, LS = {'LS_Y-', 'LS_Y+', 'LS_X-', 'LS_X+'}}
+local function readSlots()
+	for i = 1, 4 do slots[i], dirs[i] = gameOption('Joystick_P' .. i .. '.Joystick'), nil end
+end
+readSlots()
+local realKeyDefault, realSetKeys = options.f_keyDefault, options.f_setKeyConfig
+function options.f_keyDefault(...) realKeyDefault(...) readSlots() end
+function options.f_setKeyConfig(...) realSetKeys(...) dirs = {} end
+local seen, count, scans, frame = {}, 0, 0, 0
+local notice, noticeFor = '', 0
+local using, relay = slots[1] + 1, nil
+
+-- in a fight: whoever plays alone may switch between keyboard and controllers
+local function takeOver(input)
+	local from
+	for n = 1, 8 do
+		if player(n) and aiLevel() == 0 then
+			local r = getRemapInput(n)
+			if from and from ~= r then return end -- two people on this computer
+			from = r
+		end
+	end
+	if not from or from == input then return end
+	for n = 1, 8 do
+		if player(n) and aiLevel() == 0 then remapInput(n, input) end
+	end
+end
+
+local function pads(fight)
+	local tok, idx = getJoystickKey()
+	local key = getKey()
+	if tok ~= '' then ui.pad = true elseif key ~= '' and not (relay and count > 0) then ui.pad = false end
+	frame = frame + 1
+	if frame % 20 == 1 then
+		count = 0
+		for i = 0, 7 do
+			local on = getJoystickPresent(i)
+			if on then count = count + 1 end
+			if on ~= (seen[i] or false) and scans > 3 then
+				notice, noticeFor = on and 'CONTROLLER CONNECTED' or 'CONTROLLER DISCONNECTED', 150
+			end
+			seen[i] = on
+		end
+		scans = scans + 1
+		if using > 1 and not seen[using - 1] then
+			using = 1
+			online.send('pad at 1')
+		end
+	end
+	local input
+	if tok ~= '' then
+		for i = 1, 4 do if slots[i] == idx - 1 then input = i end end
+		if idx ~= using then
+			using = idx
+			online.send('pad at ' .. idx)
+		end
+		-- the stick moves you as well as the D-pad: whichever is used
+		local kind = tok:match('^(%u%u)_')
+		if input and moves[kind] then
+			local now = dirs[input] or gameOption('Joystick_P' .. input .. '.up'):match('^(%u%u)_')
+			if moves[now] and now ~= kind then setKeyConfig(input, idx - 1, moves[kind]) end
+			if moves[now] then dirs[input] = kind end
+		end
+	elseif key ~= '' then
+		for _, k in ipairs({'up', 'down', 'left', 'right', 'a', 'b', 'c', 'x', 'y', 'z', 'start', 'w', 'd'}) do
+			if gameOption('Keys_P1.' .. k) == key then input = 1 end
+		end
+	end
+	if fight and not online.fighting and input then takeOver(input) end
+	-- does the launcher have to help?
+	local help = relay or false
+	if count == 0 then help = true
+	elseif not (fight and online.fighting) then help = false
+	elseif tok ~= '' then help = idx - 1 ~= slots[1] end
+	if help ~= relay then
+		relay = help
+		online.send('pad relay ' .. (help and 'on' or 'off'))
+	end
+end
 local function poll()
 	moved, click, back, overRow = false, false, false, false
+	pads(false)
 	local joy = getJoystickKey()
-	if joy ~= '' then ui.pad = true elseif getKey() ~= '' then ui.pad = false end
 	yHeld, yEdge = joy == 'Y', joy == 'Y' and not yHeld
 	local held = joy == 'B'
 	padHeld, padEdge = held, held and not padHeld
@@ -150,6 +234,15 @@ local function screenKey()
 	ui.fill()
 end
 hook.add('loop', 'screenkey', screenKey)
+local function showNotice(y)
+	if noticeFor <= 0 then return end
+	noticeFor = noticeFor - 1
+	overlay(notice, 480, y, 1, 20, 90, 60, 330)
+end
+hook.add('loop', 'pads', function()
+	pads(true)
+	showNotice(130)
+end)
 
 local still = 999
 local function pointer() -- the real one is hidden when the screen is filled
@@ -170,6 +263,7 @@ function refresh(...)
 	local h = ui.hint and hints[ui.hint]
 	if h then overlay(h[ui.pad and 2 or 1], 40, 686, 1, 10, 8, 20, ui.hint == 'wait' and 640 or 800) end
 	if ui.toast then overlay(ui.toast, 700, 20, 1, 150, 30, 50, 560) end
+	showNotice(20)
 	ui.hint, ui.toast = nil, nil
 	pointer()
 	realRefresh(...)
