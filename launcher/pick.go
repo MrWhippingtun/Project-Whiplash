@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 type fighter struct {
 	ID, Name string
 	Icon     []byte
+	Fav      bool   `json:",omitempty"` // its owner played it last
 	who      string // starter, me, them or both
 	files    []planned
 	unit     string
@@ -157,6 +159,15 @@ func (r *room) swapRosters(p *peer, host bool) error {
 	files, digest := a.customUnits(mine)
 	ours := a.fighters(files, digest, func(h string) string { return paths[h] })
 	ours = ours[:min(len(ours), 120)]
+	var fav, theirFav *fighter
+	for _, f := range ours {
+		if fav == nil || f.ID == a.me.Last {
+			fav = f
+		}
+	}
+	if fav != nil {
+		fav.Fav = true
+	}
 	if err := p.ctl.send('M', pack(mine)); err != nil {
 		return err
 	}
@@ -225,6 +236,9 @@ func (r *room) swapRosters(p *peer, host bool) error {
 			x.Icon = c.Icon
 		}
 		others = append(others, x)
+		if c.Fav && theirFav == nil {
+			theirFav = x
+		}
 	}
 	if host { // the same order on both screens
 		add(ours, "me")
@@ -237,7 +251,24 @@ func (r *room) swapRosters(p *peer, host bool) error {
 		return errors.New("Neither of you has a character yet.")
 	}
 	r.roster = list
+	if !host {
+		fav, theirFav = theirFav, fav
+	}
+	r.favs = nil
+	for _, f := range []*fighter{fav, theirFav} {
+		if f != nil && !slices.Contains(r.favs, all[f.ID]) {
+			r.favs = append(r.favs, all[f.ID])
+		}
+	}
 	return nil
+}
+
+// played remembers a character, so next time it is sent ahead.
+func (a *app) played(id string) {
+	if id != "" && id != a.me.Last {
+		a.me.Last = id
+		a.saveProfile()
+	}
 }
 
 // showRoster writes the list and portraits where the game can read them.
@@ -282,6 +313,22 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 		return x
 	}
 	var mine, theirs *pick
+	// While you two are choosing, what each played last is sent already. In King
+	// of the Hill others share the line, so there it waits.
+	type step struct{ pct, line string }
+	var early chan error
+	pre, prog := "", make(chan step, 1)
+	if r.mode != "koth" && p.files != nil && len(r.favs) > 0 {
+		early, p.calledOff, p.halt = make(chan error, 1), false, make(chan struct{}, 1)
+		go func(done chan error) {
+			done <- r.trade(p, func(pct, line string, _ bool) {
+				select {
+				case prog <- step{pct, line}:
+				default:
+				}
+			}, r.favs...)
+		}(early)
+	}
 	me := "2"
 	if host {
 		me = "1"
@@ -291,7 +338,7 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 		limit = "45"
 	}
 	kv := func() map[string]string {
-		m := map[string]string{"me": me, "vs": showVs(them), "myname": showVs(r.a.me.Name), "title": titles[r.mode], "news": news, "limit": limit, "mine": "", "theirs": "", "need": "1", "kind": r.mode}
+		m := map[string]string{"me": me, "vs": showVs(them), "myname": showVs(r.a.me.Name), "title": titles[r.mode], "news": news, "limit": limit, "mine": "", "theirs": "", "need": "1", "kind": r.mode, "pre": pre}
 		if two {
 			m["need"] = "2"
 		}
@@ -312,11 +359,27 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 		select {
 		case <-r.ctx.Done():
 			return false, nil
+		case s := <-prog:
+			if s.line = "Downloading while you pick:  " + s.pct + "%"; s.pct != "100" && s.line != pre {
+				pre = s.line
+				r.a.set("pick", kv())
+			}
+			continue
+		case err := <-early:
+			if early = nil; err != nil && !errors.Is(err, errCancelled) {
+				return false, err
+			}
+			if pre != "" {
+				pre = ""
+				r.a.set("pick", kv())
+			}
+			continue
 		case m = <-r.in:
 			switch m.T {
 			case "pick":
 				if x := good(m); x != nil {
 					mine = x
+					r.a.played(x.ID)
 					sendMsg(p, m)
 				}
 			case "unpick":
@@ -403,6 +466,28 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 		r.duel[fmt.Sprintf("id%d", i+1)] = f.ID
 	}
 	r.a.set("loading", r.with(map[string]string{"pct": "0"}), "Loading fighters...")
+	if r.mode != "koth" && p.files != nil && len(r.favs) > 0 {
+		useful := false
+		for _, f := range l {
+			useful = useful || slices.Contains(r.favs, f)
+		}
+		if useful { // let it finish
+			for early != nil {
+				select {
+				case s := <-prog:
+					r.a.set("loading", r.with(map[string]string{"pct": s.pct}), s.line)
+				case err := <-early:
+					if early = nil; err != nil {
+						return false, err
+					}
+				case <-r.ctx.Done():
+					return false, nil
+				}
+			}
+		} else if err := r.callOff(p, early); err != nil {
+			return false, err
+		}
+	}
 	if err := r.fetch(p, l...); err != nil {
 		return false, err
 	}
@@ -432,6 +517,31 @@ func (r *room) choose(p *peer, them string, host bool, news string, all chan msg
 			}
 		}
 	}
+}
+
+// callOff ends the download ahead, which nobody needs any more. Both sides do
+// it, and each reads away what the other had still sent.
+func (r *room) callOff(p *peer, early chan error) error {
+	if early != nil {
+		p.halt <- struct{}{}
+		<-early
+		select { // it may have ended by itself
+		case <-p.halt:
+		default:
+		}
+	}
+	if err := p.ctl.send('Z', []byte{1}); err != nil {
+		return err
+	}
+	for !p.calledOff {
+		select {
+		case f := <-p.files:
+			p.calledOff = f.kind == 'Z'
+		case <-p.dead:
+			return errors.New("The other player's game closed.")
+		}
+	}
+	return nil
 }
 
 // How many powers a boss can have (balance.zss and pick.lua list them).
@@ -470,8 +580,19 @@ func cleanStage(s string) string {
 	return ""
 }
 
-// src finds a file by its hash: ours, the game's, or downloaded before.
+// src finds a file by its hash: ours, the game's, or downloaded before. For
+// sounds the small version will do.
 func (r *room) src(h string) string {
+	f := r.fullSrc(h)
+	if !exists(f) {
+		if l := r.a.litePath(h); exists(l) {
+			return l
+		}
+	}
+	return f
+}
+
+func (r *room) fullSrc(h string) string {
 	if f := r.paths[h]; f != "" {
 		return f
 	}
@@ -518,7 +639,13 @@ func (r *room) trade(p *peer, show func(pct, line string, big bool), l ...*fight
 			own[x.H] = r.src(x.H)
 		}
 	}
-	return r.a.transfer(p, plan, func(h string) bool { return exists(r.src(h)) }, own, from, step)
+	// friends' characters that are saved for good need their full sounds. In a
+	// 2v2 room not everybody has those.
+	small, have := !r.a.me.Keep || r.mode == "team", r.src
+	if !small {
+		have = r.fullSrc
+	}
+	return r.a.transfer(p, plan, func(h string) bool { return exists(have(h)) }, small, own, from, step)
 }
 
 // fetch gets the two chosen characters into the running game.
@@ -537,7 +664,7 @@ func (r *room) fetch(p *peer, two ...*fighter) error {
 			return err
 		}
 		r.duel[fmt.Sprintf("char%d", i+1)] = def
-		if f.who == "them" && r.a.me.Keep && r.a.keepFighter(f, r.src) == nil {
+		if f.who == "them" && r.a.me.Keep && r.a.keepFighter(f, r.fullSrc) == nil {
 			f.who = "both"
 		}
 	}
@@ -578,7 +705,7 @@ func (a *app) keepFighter(f *fighter, src func(string) string) error {
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return err
 		}
-		if err := copyFile(src(x.H), dst); err != nil {
+		if err := copyFile(src(x.H), dst); err != nil { // full files only
 			return err
 		}
 	}

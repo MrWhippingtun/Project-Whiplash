@@ -524,7 +524,7 @@ func (r *room) installTeam(four [4]*fighter) error {
 			return err
 		}
 		r.duel[fmt.Sprintf("char%d", i+1)] = def
-		if f.who == "them" && r.a.me.Keep && r.a.keepFighter(f, r.src) == nil {
+		if f.who == "them" && r.a.me.Keep && r.a.keepFighter(f, r.fullSrc) == nil {
 			f.who = "both"
 		}
 	}
@@ -602,6 +602,7 @@ func (r *room) joinTeam(p *peer, owner string, all chan msg) error {
 				}
 			case "pick", "unpick":
 				mine = m.ID
+				r.a.played(mine)
 			}
 			sendMsg(p, m)
 			if m.T == "pick" || m.T == "unpick" {

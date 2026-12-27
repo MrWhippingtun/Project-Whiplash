@@ -244,6 +244,7 @@ function online.pickScreen(s)
 			end
 		end
 		if not view then
+			if (s.pre or '') ~= '' then say(s.pre, 640, 430, 0.75, 0, 140, 220, 255) end
 			local bots = online.coop(s)
 			say(bots and '+' or 'VS', 640, 270, 2.2, 0)
 			if bots then say((s.kind or ''):match('^boss') and 'against a random boss' or 'against two bots', 640, 300, 0.75, 0, 170, 170, 200)

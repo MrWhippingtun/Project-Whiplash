@@ -79,6 +79,7 @@ type room struct {
 	once   sync.Once
 	roster []*fighter        // everything either player can pick
 	paths  map[string]string // our own added files by hash
+	favs   []*fighter        // what each of us played last: fetched ahead
 	warm   bool              // a big download: a practice fight is on
 	later  []msg             // from others in the room while we were picking
 	duel   map[string]string // the fight being loaded or played
@@ -302,7 +303,7 @@ func pump(ctx context.Context, m *member, ch chan msg) {
 	for {
 		f, err := m.p.ctl.recv()
 		var x msg
-		if err == nil && strings.IndexByte("MRGHDEF", f.kind) >= 0 && m.p.files != nil {
+		if err == nil && strings.IndexByte("MRGHDEFZ", f.kind) >= 0 && m.p.files != nil {
 			if q := m.bridge.Load(); q != nil {
 				q.ctl.send(f.kind, f.data)
 				continue

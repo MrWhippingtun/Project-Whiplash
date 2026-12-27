@@ -22,7 +22,9 @@ type peer struct {
 	ctl, game *stream
 	udp       *webrtc.DataChannel // fallback for the media path
 	media     media
-	files     chan frame // file traffic, once a lobby is reading the line
+	files     chan frame    // file traffic, once a lobby is reading the line
+	calledOff bool          // the other side ended the download ahead
+	halt      chan struct{} // we end it
 	dead      chan struct{}
 	deadOnce  sync.Once
 	rtt       atomic.Int64 // microseconds
@@ -46,10 +48,13 @@ func (p *peer) kill() {
 func (p *peer) nextFile() (frame, error) {
 	select {
 	case f := <-p.files:
-		if f.kind == 0 {
+		if f.kind == 0 || f.kind == 'Z' {
+			p.calledOff = f.kind == 'Z'
 			return f, errCancelled
 		}
 		return f, nil
+	case <-p.halt:
+		return frame{}, errCancelled
 	case <-p.dead:
 		return frame{}, errors.New("The other player's game closed.")
 	}
@@ -73,6 +78,12 @@ func newPeer(stun []string) (*peer, chan error, error) {
 		se.LoggerFactory = logging.NewDefaultLoggerFactory()
 	}
 	se.SetSCTPMaxReceiveBufferSize(8 << 20)
+	// The stock settings crawl (0.5 MB/s at 50 ms) as soon as one packet in 200
+	// is lost. These were five times faster at 20 Mbit and no worse at 5.
+	se.SetSCTPMinCwnd(128 << 10)
+	se.SetSCTPCwndCAStep(32 << 10)
+	se.SetSCTPFastRtxWnd(512 << 10)
+	se.SetSCTPRTOMax(2 * time.Second)
 	api, err := mediaAPI(se)
 	if err != nil {
 		return nil, nil, err

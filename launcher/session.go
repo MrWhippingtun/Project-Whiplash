@@ -88,7 +88,7 @@ func (a *app) view(m manifest, src func(string) string) fileView {
 }
 
 // transfer downloads what's missing while sending what the friend is missing.
-func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool, own map[string]string, from func() (frame, error), step func(got, total, sent, sendTotal int64)) error {
+func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool, small bool, own map[string]string, from func() (frame, error), step func(got, total, sent, sendTotal int64)) error {
 	if from == nil {
 		from = p.ctl.recv
 	}
@@ -102,6 +102,12 @@ func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool,
 	var total int64
 	for _, w := range append([]want{core}, extra...) {
 		for _, x := range w.files {
+			if small && isSnd(x.P) {
+				need[x.H+liteMark] = item{x.S, w.name}
+				asks = append(asks, x.H+liteMark)
+				total += x.S / 7 // about
+				continue
+			}
 			need[x.H] = item{x.S, w.name}
 			asks = append(asks, x.H)
 			total += x.S
@@ -110,6 +116,16 @@ func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool,
 	allowed := map[string]bool{}
 	for _, x := range plan {
 		allowed[x.H] = true
+		if isSnd(x.P) {
+			allowed[x.H+liteMark] = true
+		}
+	}
+	file := func(h string) (string, error) { // what we send for a request
+		h, lite := strings.CutSuffix(h, liteMark)
+		if lite {
+			return a.smallSnd(h, own[h])
+		}
+		return own[h], nil
 	}
 	if err := p.ctl.send('G', pack(asks)); err != nil {
 		return err
@@ -124,7 +140,11 @@ func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool,
 				if halt.Load() {
 					return errCancelled
 				}
-				f, err := os.Open(own[h])
+				name, err := file(h)
+				if err != nil {
+					return fmt.Errorf("can't read a file your friend needs: %w", err)
+				}
+				f, err := os.Open(name)
 				if err != nil {
 					return fmt.Errorf("can't read a file your friend needs: %w", err)
 				}
@@ -241,14 +261,18 @@ func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool,
 				uniq := map[string]bool{}
 				var out []string
 				for _, h := range hs { // only files both agreed to share
-					if own[h] == "" || !allowed[h] {
+					if own[strings.TrimSuffix(h, liteMark)] == "" || !allowed[h] {
 						return errors.New("your friend asked for a file that isn't part of the game")
 					}
 					if !uniq[h] {
 						uniq[h] = true
 						out = append(out, h)
-						if st, err := os.Stat(own[h]); err == nil {
-							sendTotal.Add(st.Size())
+						if st, err := os.Stat(own[strings.TrimSuffix(h, liteMark)]); err == nil {
+							n := st.Size()
+							if strings.HasSuffix(h, liteMark) {
+								n /= 7
+							}
+							sendTotal.Add(n)
 						}
 					}
 				}
@@ -263,7 +287,7 @@ func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool,
 				if !ok || cur != nil {
 					return errors.New("your friend sent a file nobody asked for")
 				}
-				dir := filepath.Dir(a.cached(h))
+				dir := filepath.Dir(a.cached(strings.TrimSuffix(h, liteMark)))
 				if err := os.MkdirAll(dir, 0o755); err != nil {
 					return err
 				}
@@ -292,6 +316,14 @@ func (a *app) transfer(p *peer, plan map[string]planned, have func(string) bool,
 					return err
 				}
 				cur = nil
+				if h, lite := strings.CutSuffix(curHash, liteMark); lite {
+					if err := a.saveLite(h, n); err != nil {
+						os.Remove(n)
+						return err
+					}
+					delete(need, curHash)
+					continue
+				}
 				if curLeft != 0 || hex.EncodeToString(sum.Sum(nil)) != curHash {
 					os.Remove(n)
 					return errors.New("a file changed while it was being sent. Try again")

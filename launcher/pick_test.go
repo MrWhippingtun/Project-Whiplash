@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
+	"math"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,7 +127,12 @@ func TestPickAndLoad(t *testing.T) {
 		a.cache = filepath.Join(a.home, "downloads")
 		os.MkdirAll(a.dir+"/save/online", 0o755)
 		a.useAccount(c)
-		addFighters(t, a, [][]string{{"Shadow", "Extra1"}, {"Ghost", "Extra2"}}[i]...)
+		addFighters(t, a, [][]string{{"Shadow", "Extra1", "Zeta1"}, {"Ghost", "Extra2", "Zeta2"}}[i]...)
+		// the first one is fetched ahead, isn't picked, and is called off
+		big := make([]byte, 40<<20)
+		rand.New(rand.NewSource(int64(i))).Read(big)
+		os.WriteFile(filepath.Join(a.base, "chars", []string{"Extra1", "Extra2"}[i], "big.dat"), big, 0o644)
+		os.WriteFile(filepath.Join(a.base, "chars", []string{"Shadow", "Ghost"}[i], "a.snd"), testSnd(i), 0o644)
 		apps[i] = a
 	}
 	x, y := apps[0], apps[1]
@@ -151,9 +160,18 @@ func TestPickAndLoad(t *testing.T) {
 	if !exists(filepath.Join(y.base, "chars", "Shadow", "Shadow.def")) || exists(filepath.Join(x.base, "chars", "Ghost")) {
 		t.Fatal("saving friends' characters ignored the setting")
 	}
-	extra, _ := hashFile(filepath.Join(x.base, "chars", "Extra1", "kfm720.cmd"))
+	extra, _ := hashFile(filepath.Join(x.base, "chars", "Zeta1", "kfm720.cmd"))
 	if exists(y.cached(extra)) {
 		t.Fatal("downloaded a character nobody picked")
+	}
+	// the one who saves characters has the whole sound, the other a small one
+	if b, _ := os.ReadFile(filepath.Join(y.base, "chars", "Shadow", "a.snd")); !bytes.Equal(b, testSnd(0)) {
+		t.Error("saved without its real sound")
+	}
+	if b, _ := os.ReadFile(filepath.Join(x.dir, "chars", "_pick", ghost, "a.snd")); len(b) < 1000 || len(b) > len(testSnd(1))*2/3 {
+		t.Error("small sound", len(b), len(testSnd(1)))
+	} else if l, err := readSnd(b); err != nil || len(l) != 3 || l[1].group != 5 || l[1].num != 1 {
+		t.Error(l, err)
 	}
 	// the result brings both back to picking
 	n := atoi(strings.Split(strings.Split("\n"+seen(t, x, "mode=play"), "\nn=")[1], "\n")[0])
@@ -182,4 +200,81 @@ func TestPickAndLoad(t *testing.T) {
 		t.Fatal("not saved")
 	}
 	x.endRoom()
+}
+
+// testSnd is a .snd with a stereo tone, a mono 8 bit one and something that isn't sound.
+func testSnd(seed int) []byte {
+	le := binary.LittleEndian
+	wav := func(ch, bits, rate, n int) []byte {
+		var d []byte
+		for i := 0; i < n; i++ {
+			v := math.Sin(float64(i)*2*math.Pi*float64(440+seed)/float64(rate)) * 0.6
+			for c := 0; c < ch; c++ {
+				if bits == 8 {
+					d = append(d, byte(128+v*127))
+				} else {
+					d = le.AppendUint16(d, uint16(int16(v*32767)))
+				}
+			}
+		}
+		o := le.AppendUint32([]byte("RIFF"), uint32(36+len(d)))
+		o = le.AppendUint32(append(o, "WAVEfmt "...), 16)
+		o = le.AppendUint16(le.AppendUint16(o, 1), uint16(ch))
+		o = le.AppendUint32(le.AppendUint32(o, uint32(rate)), uint32(rate*ch*bits/8))
+		o = le.AppendUint16(le.AppendUint16(o, uint16(ch*bits/8)), uint16(bits))
+		return append(le.AppendUint32(append(o, "data"...), uint32(len(d))), d...)
+	}
+	o := make([]byte, 512)
+	copy(o, sndMagic)
+	le.PutUint32(o[16:], 3)
+	le.PutUint32(o[20:], 512)
+	for i, w := range [][]byte{wav(2, 16, 44100, 44100), wav(1, 8, 11025, 5001), bytes.Repeat([]byte("noise"), 60)} {
+		o = le.AppendUint32(o, uint32(len(o)+16+len(w)))
+		o = le.AppendUint32(o, uint32(len(w)))
+		o = le.AppendUint32(le.AppendUint32(o, 5), uint32(i))
+		o = append(o, w...)
+	}
+	return o
+}
+
+func TestSmallSound(t *testing.T) {
+	in := testSnd(0)
+	small, err := shrinkSnd(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(small) > len(in)/8 {
+		t.Error("not small", len(in), len(small))
+	}
+	out, err := growSnd(small)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := readSnd(out)
+	if err != nil || len(l) != 3 || !bytes.Equal(l[2].data, bytes.Repeat([]byte("noise"), 60)) {
+		t.Fatal(err, len(l))
+	}
+	for i, want := range []struct{ rate, n int }{{22050, 22050}, {11025, 5001}} {
+		rate, pcm, ok := wavMono(l[i].data)
+		if !ok || rate != want.rate || len(pcm) != want.n {
+			t.Fatal(i, ok, rate, len(pcm))
+		}
+		var bad, good float64
+		for k, v := range pcm[200:] {
+			x := math.Sin((float64(k+200)+[]float64{0.25, 0}[i])*2*math.Pi*440/float64(rate)) * 0.6 * 32767
+			bad += (x - float64(v)) * (x - float64(v))
+			good += x * x
+		}
+		if db := 10 * math.Log10(good/bad); db < 20 {
+			t.Error("sounds bad", i, db)
+		}
+	}
+	for n := 0; n < len(small); n += 97 { // broken ones are refused, not a crash
+		growSnd(small[:n])
+	}
+	junk := bytes.Clone(small)
+	for i := 8; i < len(junk); i += 13 {
+		junk[i] ^= 0xA5
+	}
+	growSnd(junk)
 }

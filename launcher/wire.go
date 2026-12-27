@@ -13,7 +13,7 @@ import (
 // (1 byte type + payload). Messages above chunk size are split.
 const (
 	chunkSize = 16 * 1024
-	highWater = 4 << 20
+	highWater = 512 << 10 // more would hold up chat and picks behind a download
 	maxFrame  = 64 << 20
 )
 

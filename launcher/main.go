@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "0.11.0"
+const version = "0.12.0"
 
 //go:embed online.lua
 var luaMod string
@@ -95,6 +95,7 @@ type app struct {
 
 type profile struct {
 	Boss                 int               // offline boss battles won
+	Last                 string            // the character played last
 	Keep                 bool              // save friends' characters into chars
 	Keys                 map[string]string // changed in an online fight, not in config.ini yet
 	Full                 string            // "on" or "off": fill the screen (F5)
