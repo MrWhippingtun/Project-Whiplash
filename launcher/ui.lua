@@ -379,6 +379,26 @@ function getLastInputController()
 	return n
 end
 
+-- Leaving the settings in any way keeps them, except RETURN WITHOUT SAVING.
+local dropped = false
+local realReturn = options.t_itemname['return']
+options.t_itemname['return'] = function(...)
+	local r = realReturn(...)
+	if main.close then dropped = true end
+	return r
+end
+local realOptions = main.t_itemname.options
+main.t_itemname.options = function(...)
+	local loop = realOptions(...)
+	return function(...)
+		dropped = false
+		local r = loop(...)
+		if options.modified and not dropped then options.f_saveCfg(false) end
+		options.modified = false
+		return r
+	end
+end
+
 -- The engine forgets keys changed in the pause menu. Save them, and tell the
 -- launcher, which puts them into every copy of the game.
 local realPause = menu.f_run
@@ -386,7 +406,8 @@ function menu.f_run()
 	local cfg = menu.itemname == 'keyboard' or menu.itemname == 'gamepad'
 	local active = realPause()
 	if cfg and menu.itemname == '' and options.modified then
-		options.f_saveCfg(false)
+		-- online, other settings are borrowed from the match: only the keys are kept
+		if not online.fighting then options.f_saveCfg(false) end
 		options.modified = false
 		for _, k in ipairs({'up', 'down', 'left', 'right', 'a', 'b', 'c', 'x', 'y', 'z', 'start', 'w', 'd'}) do
 			online.send('key ' .. k .. ' ' .. gameOption('Keys_P1.' .. k))

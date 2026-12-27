@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path"
@@ -508,7 +509,16 @@ func (r *room) trade(p *peer, show func(pct, line string, big bool), l ...*fight
 		}
 		show(fmt.Sprint(pct), line, total+sendTotal > worthPlaying)
 	}
-	return r.a.transfer(p, plan, func(h string) bool { return exists(r.src(h)) }, r.paths, from, step)
+	own := maps.Clone(r.paths) // and what we downloaded for somebody else
+	if own == nil {
+		own = map[string]string{}
+	}
+	for _, x := range plan {
+		if own[x.H] == "" {
+			own[x.H] = r.src(x.H)
+		}
+	}
+	return r.a.transfer(p, plan, func(h string) bool { return exists(r.src(h)) }, own, from, step)
 }
 
 // fetch gets the two chosen characters into the running game.

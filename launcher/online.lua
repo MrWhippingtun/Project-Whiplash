@@ -108,6 +108,7 @@ local function pickedFight(s)
 	local d = {stage = s.stage, refs = {{}, {}}, pals = {{}, {}}}
 	local kind = s.kind or ''
 	if kind:match('^bots') then d.modes = {1, 1}
+	elseif kind == 'team' then d.modes = {1, 1}
 	elseif kind:match('^boss') then d.modes, d.boss = {1, 0}, {life = 5000, ai = 6}
 		d.boss.powers = {}
 		for p in (s.powers or '1234'):gmatch('%d') do table.insert(d.boss.powers, tonumber(p)) end
@@ -147,6 +148,38 @@ function start.f_setRounds(...)
 	realRounds(...)
 	modifyGameOption(k, v)
 end
+
+-- 2v2 for up to four people. The engine has two streams of input here: this
+-- computer's own keys, which nobody may read (the others don't have them), and
+-- the one the launcher sends to everybody. Player 1 reads that one.
+local realReset, realRemap, realAI = resetRemapInput, remapInput, start.f_remapAI
+local function teamInput()
+	realRemap(1, online.team.seat == 1 and 2 or 1)
+	for i = 2, 8 do realRemap(i, 3) end -- always empty
+end
+function resetRemapInput()
+	realReset()
+	if online.team then teamInput() end
+end
+function remapInput(...)
+	if not online.team then realRemap(...) end
+end
+function start.f_remapAI(...)
+	realAI(...)
+	if not online.team then return end
+	teamInput()
+	for i = 1, 4 do setCom(i, online.team.bots:sub(i, i) == '1' and 5 or 0) end
+end
+hook.add('start.f_selectLoading.member', 'team', function(v)
+	if online.team then v.maps = {_team = 1} end
+end)
+-- somebody left in the middle of the fight: a bot plays on
+hook.add('loop', 'team', function()
+	if not online.team then return end
+	for n = 2, 4 do
+		if player(n) and map('_team_gone') > 0 and aiLevel() == 0 then setCom(n, 5) end
+	end
+end)
 
 -- Both people on one side against the computer?
 function online.coop(s)
@@ -227,6 +260,12 @@ local function playMatch(s)
 	local function restore()
 		for k, v in pairs(mine) do modifyGameOption(k, v) end
 	end
+	online.team = s.kind == 'team' and {seat = tonumber(s.seat) or 1, bots = s.bots or '0000', names = {s.p1, s.p2, s.p3, s.p4}} or nil
+	if online.team then
+		-- up to four people: the launcher joins everybody's buttons (quad.go)
+		modifyGameOption('Netplay.RollbackNetcode', false)
+		for i = 1, 8 do setCom(i, 0) end
+	end
 	enterNetPlay(host and '' or '127.0.0.1')
 	local tick = 0
 	while not connected() do
@@ -276,7 +315,7 @@ local function playMatch(s)
 			if online.boss then online.oneRound() end
 			online.fighting = true
 			-- which fighter is yours: the overdrive hint goes next to it
-			online.myChar = host and 1 or bots and 3 or 2
+			online.myChar = online.team and online.team.seat or host and 1 or bots and 3 or 2
 			online.chatStart()
 			f()
 			online.fighting = false
@@ -286,7 +325,7 @@ local function playMatch(s)
 	end
 	local r
 	if online.winner == 1 or online.winner == 2 then
-		r = ((online.winner == 1) == (host or bots)) and 'win' or 'loss'
+		r = ((online.winner == 1) == (host or bots or online.team ~= nil and online.team.seat == 3)) and 'win' or 'loss'
 	elseif online.winner == 0 then
 		r = 'draw'
 	else -- nobody finished: whoever got disconnected on didn't quit
@@ -296,7 +335,8 @@ local function playMatch(s)
 	exitNetPlay()
 	exitReplay()
 	getSessionWarning()
-	online.single, online.picked, online.names, online.boss = false, nil, nil, nil
+	online.single, online.picked, online.names, online.boss, online.team = false, nil, nil, nil, nil
+	resetRemapInput()
 	restore()
 	esc(false)
 	send('result ' .. s.n .. ' ' .. r)
@@ -360,12 +400,16 @@ function online.session(cmd)
 			return
 		else
 			local shown = {}
-			local code, codeRow
+			local code, codeRow, sideRow
 			for i, v in ipairs(fresh and #s.lines > 0 and s.lines or {'One moment...'}) do
 				code = code or v:match('^ROOM CODE:%s*(%S+)')
 				if v:match('^COPY CODE') then
 					codeRow = i
 					if copied and os.time() - copied < 2 then v = 'COPIED! Send it to your friends' end
+				end
+				if v:match('^CHANGE MY TEAMMATE') then
+					sideRow = i
+					if ui.pad then v = v:gsub('TAB', 'Y') end
 				end
 				table.insert(shown, v)
 			end
@@ -373,11 +417,15 @@ function online.session(cmd)
 			local over, press = ui.line(#shown)
 			if over ~= nil then hot = over end
 			local what = hot and shown[hot] and (shown[hot]:match('^ESC') or shown[hot]:match('^Press ENTER'))
-			if what or (hot and hot == codeRow) then shown[hot] = '> ' .. shown[hot] end
+			if what or (hot and (hot == codeRow or hot == sideRow)) then shown[hot] = '> ' .. shown[hot] end
 			draw(shown)
 			if code and codeRow and (getKey('c') or (press and hot == codeRow)) then
 				send('copy ' .. code)
 				copied = os.time()
+				sndPlay(motif.Snd, motif[main.group].cursor.move.snd[1], motif[main.group].cursor.move.snd[2])
+				resetKey()
+			elseif sideRow and (getKey('TAB') or ui.padY() or (press and hot == sideRow)) then
+				send('side')
 				sndPlay(motif.Snd, motif[main.group].cursor.move.snd[1], motif[main.group].cursor.move.snd[2])
 				resetKey()
 			elseif esc() or ui.padB() or (press and what == 'ESC') then
@@ -422,7 +470,7 @@ function online.ask(title, note, default)
 end
 local ask = online.ask
 
-for item, cmd in pairs({oranked = 'ranked', oquick = 'quick', okoth = 'koth', ofriend = 'friend', ocustom = 'custom', otag = 'tag', otagq = 'tagq', obots = 'bots', obotsq = 'botsq', oduo = 'duo', oduoq = 'duoq', oboss = 'boss', obossq = 'bossq'}) do
+for item, cmd in pairs({oranked = 'ranked', oquick = 'quick', okoth = 'koth', ofriend = 'friend', ocustom = 'custom', otag = 'tag', otagq = 'tagq', obots = 'bots', obotsq = 'botsq', oduo = 'duo', oduoq = 'duoq', oteam = 'team', oboss = 'boss', obossq = 'bossq'}) do
 	main.t_itemname[item] = function(t, i)
 		main.f_waitForPreloads(true)
 		online.session(cmd)

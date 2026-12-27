@@ -22,6 +22,7 @@ Make an account first (ACCOUNT in the menu). There is no password recovery.
 - Every online mode shows both players' characters. Pick any of them; only the ones you picked are sent, and nothing at all if you both have them. Big downloads come with a warm-up fight.
 - **King of the Hill:** up to eight people, winner stays.
 - **Overdrive:** getting hit fills three bars at the bottom of the screen, and hitting your opponent fills them a little. When all three are full, press E (LB on a controller). It breaks you out of any attack, and for 15 seconds your power refills fast and you slowly heal.
+- **2V2:** two to four people in one fight. Everybody can change their teammate in the room, and bots fill the empty places (also when somebody leaves).
 - **Tag Team:** two fighters a side. Press Q (LT on a controller) to call your teammate in. Play against another player, or team up with one against bots.
 - **2v2 vs bots:** you and another player against two computer fighters.
 - **Boss Battle:** one fight against a random character either of you owns, with extra health. Alone offline, or two against one online.

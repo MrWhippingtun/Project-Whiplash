@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "0.10.2"
+const version = "0.11.0"
 
 //go:embed online.lua
 var luaMod string
@@ -302,6 +302,20 @@ func setKeys(ini string, keys map[string]string) string {
 	return strings.Join(l, "\n")
 }
 
+// keepSettings brings settings changed in the copy with the player's characters
+// back to the main copy, which every other one is made from.
+func (a *app) keepSettings(since time.Time) {
+	from := filepath.Join(a.dirOf("custom"), "save", "config.ini")
+	to := filepath.Join(a.dirOf("official"), "save", "config.ini")
+	i, err := os.Stat(from)
+	if err != nil || i.ModTime().Before(since) || len(readCfg(from)) < 20 {
+		return
+	}
+	if b, err := os.ReadFile(from); err == nil && os.WriteFile(to+".tmp", b, 0o644) == nil {
+		os.Rename(to+".tmp", to)
+	}
+}
+
 func (a *app) dirOf(which string) string { return filepath.Join(a.home, which) }
 
 func (a *app) settings() string {
@@ -472,6 +486,7 @@ func (a *app) run() error {
 			return fmt.Errorf("the game didn't start: %w", err)
 		}
 		boost(c.Process.Pid)
+		solo := which == "custom" && a.solo
 		ctx, cancel := context.WithCancel(context.Background())
 		go a.serve(a.commands(ctx, dir))
 		if p := a.pending; p != "" {
@@ -487,6 +502,9 @@ func (a *app) run() error {
 		go a.relayPad(ctx, dir, c.Process.Pid)
 		err := c.Wait()
 		cancel()
+		if solo {
+			a.keepSettings(started)
+		}
 		a.mu.Lock()
 		n := a.next
 		a.mu.Unlock()

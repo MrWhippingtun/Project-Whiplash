@@ -79,6 +79,71 @@ ignoreHitPause if !isHelper {
 	}
 }
 
+# 2v2 for up to four people: the engine carries two players' buttons, so the
+# launcher packs those of players 2, 3 and 4 into player 1's analog sticks
+# (quad.go). Here everybody takes their own out again.
+ignoreHitPause if !isHelper && map(_team) > 0 {
+	# skipping would read this computer's own keys, which the others don't have
+	assertSpecial{flag: roundNotSkip}
+	if playerNo > 1 && aiLevel <= 0 {
+		let lo = 0.0;
+		let hi = 0.0;
+		if playerNo = 2 {
+			let lo = player(1), analog(leftx);
+			let hi = player(1), analog(lefty);
+		} else if playerNo = 3 {
+			let lo = player(1), analog(rightx);
+			let hi = player(1), analog(righty);
+		} else {
+			let lo = player(1), analog(lefttrigger);
+			let hi = player(1), analog(righttrigger);
+		}
+		let k = floor($lo * 127.0 + 0.5) + 128 * floor($hi * 127.0 + 0.5);
+		if ($k & 1) != 0 {
+			assertInput{flag: U}
+		}
+		if ($k & 2) != 0 {
+			assertInput{flag: D}
+		}
+		if ($k & 4) != 0 {
+			assertInput{flag: L}
+		}
+		if ($k & 8) != 0 {
+			assertInput{flag: R}
+		}
+		if ($k & 16) != 0 {
+			assertInput{flag: a}
+		}
+		if ($k & 32) != 0 {
+			assertInput{flag: b}
+		}
+		if ($k & 64) != 0 {
+			assertInput{flag: c}
+		}
+		if ($k & 128) != 0 {
+			assertInput{flag: x}
+		}
+		if ($k & 256) != 0 {
+			assertInput{flag: y}
+		}
+		if ($k & 512) != 0 {
+			assertInput{flag: z}
+		}
+		if ($k & 1024) != 0 {
+			assertInput{flag: s}
+		}
+		if ($k & 2048) != 0 {
+			assertInput{flag: d}
+		}
+		if ($k & 4096) != 0 {
+			assertInput{flag: w}
+		}
+		if ($k & 8192) != 0 {
+			map(_team_gone) := 1;
+		}
+	}
+}
+
 # OVERDRIVE: a meter of three bars (_od, 0 to 3000) that fills when you get hit
 # and, slower, when you hit somebody. When it is full, one button (d) starts 15
 # seconds of fast power and slow healing, and breaks you out of any attack.

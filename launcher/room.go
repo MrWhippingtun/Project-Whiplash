@@ -19,35 +19,41 @@ import (
 // king of the hill matches between two guests are relayed through the owner.
 
 type msg struct {
-	T       string // hello, deny, lobby, play, result, ready, stop
-	V       string `json:",omitempty"`
-	Name    string `json:",omitempty"`
-	Fp      string `json:",omitempty"`
-	Engine  string `json:",omitempty"`
-	Mode    string `json:",omitempty"`
-	Rating  int    `json:",omitempty"`
-	Why     string `json:",omitempty"`
-	N       int    `json:",omitempty"`
-	Role    string `json:",omitempty"`
-	Vs      string `json:",omitempty"`
-	VsR     int    `json:",omitempty"`
-	R       string `json:",omitempty"`
-	Delay   int    `json:",omitempty"` // rollback input delay for this match
-	Lines   []string
-	Text    string `json:",omitempty"` // chat
-	User    string `json:",omitempty"` // username; Name is the display name
-	Pub     string `json:",omitempty"` // account key
-	X       string `json:",omitempty"` // key for the friend topic
-	Nonce   string `json:",omitempty"`
-	Sig     string `json:",omitempty"`
-	ID      string `json:",omitempty"` // chosen character
-	Pal     int    `json:",omitempty"`
-	Stage   string `json:",omitempty"`
-	ID2     string `json:",omitempty"` // second fighter in 2v2
-	Pal2    int    `json:",omitempty"`
-	Duel    [2]pick
-	Bots    [2]string // the computer's team
-	Powers  string    `json:",omitempty"` // the boss's powers, one digit each
+	T      string // hello, deny, lobby, play, result, ready, stop
+	V      string `json:",omitempty"`
+	Name   string `json:",omitempty"`
+	Fp     string `json:",omitempty"`
+	Engine string `json:",omitempty"`
+	Mode   string `json:",omitempty"`
+	Rating int    `json:",omitempty"`
+	Why    string `json:",omitempty"`
+	N      int    `json:",omitempty"`
+	Role   string `json:",omitempty"`
+	Vs     string `json:",omitempty"`
+	VsR    int    `json:",omitempty"`
+	R      string `json:",omitempty"`
+	Delay  int    `json:",omitempty"` // rollback input delay for this match
+	Lines  []string
+	Text   string `json:",omitempty"` // chat
+	User   string `json:",omitempty"` // username; Name is the display name
+	Pub    string `json:",omitempty"` // account key
+	X      string `json:",omitempty"` // key for the friend topic
+	Nonce  string `json:",omitempty"`
+	Sig    string `json:",omitempty"`
+	ID     string `json:",omitempty"` // chosen character
+	Pal    int    `json:",omitempty"`
+	Stage  string `json:",omitempty"`
+	ID2    string `json:",omitempty"` // second fighter in 2v2
+	Pal2   int    `json:",omitempty"`
+	Duel   [2]pick
+	Bots   [2]string // the computer's team
+	Powers string    `json:",omitempty"` // the boss's powers, one digit each
+	// 2v2 for up to four people (team.go)
+	Names   [4]string
+	Four    [4]string
+	Pals    [4]int
+	Bots4   [4]bool
+	Seat    int `json:",omitempty"`
 	private *member
 }
 
@@ -103,7 +109,7 @@ func (a *app) serve(cmds <-chan string) {
 			continue
 		}
 		switch w[0] {
-		case "ranked", "quick", "koth", "friend", "custom", "tag", "tagq", "bots", "botsq", "duo", "duoq", "boss", "bossq", "join":
+		case "ranked", "quick", "koth", "friend", "custom", "tag", "tagq", "bots", "botsq", "duo", "duoq", "boss", "bossq", "team", "join":
 			code := ""
 			if w[0] == "join" {
 				code = strings.TrimSpace(strings.TrimPrefix(c, "join"))
@@ -124,7 +130,7 @@ func (a *app) serve(cmds <-chan string) {
 				default:
 				}
 			}
-		case "ready", "result", "pick", "unpick":
+		case "ready", "result", "pick", "unpick", "side":
 			if r != nil {
 				m := msg{T: w[0]}
 				if w[0] == "pick" && len(w) >= 5 { // fighter, colour, second fighter or -, colour, stage
@@ -249,7 +255,7 @@ func cleanText(s string) string {
 	return s[:min(len(s), 200)]
 }
 
-var titles = map[string]string{"friend": "FRIEND MATCH", "koth": "KING OF THE HILL", "custom": "CUSTOM CHARACTERS", "ranked": "RANKED", "quick": "RANDOM MATCH", "tag": "TAG TEAM", "tagq": "TAG TEAM", "duo": "TAG TEAM VS BOTS", "duoq": "TAG TEAM VS BOTS", "bots": "2V2 VS BOTS", "botsq": "2V2 VS BOTS", "boss": "BOSS BATTLE", "bossq": "BOSS BATTLE"}
+var titles = map[string]string{"friend": "FRIEND MATCH", "koth": "KING OF THE HILL", "custom": "CUSTOM CHARACTERS", "ranked": "RANKED", "quick": "RANDOM MATCH", "tag": "TAG TEAM", "tagq": "TAG TEAM", "duo": "TAG TEAM VS BOTS", "duoq": "TAG TEAM VS BOTS", "bots": "2V2 VS BOTS", "botsq": "2V2 VS BOTS", "team": "2V2", "boss": "BOSS BATTLE", "bossq": "BOSS BATTLE"}
 
 // coop modes put both players on one side against the computer.
 func coop(mode string) bool {
@@ -367,6 +373,9 @@ func (r *room) host() error {
 	if r.mode == "koth" {
 		limit = 8
 	}
+	if r.mode == "team" {
+		limit = 4
+	}
 	joined := make(chan *member, 8)
 	var cnt sync.Mutex
 	inside := 1
@@ -403,6 +412,9 @@ func (r *room) host() error {
 		}
 	}()
 	left := func() { cnt.Lock(); inside--; cnt.Unlock() }
+	if r.mode == "team" {
+		return r.manageTeam(code, joined, left)
+	}
 	return r.manage(code, joined, left)
 }
 
@@ -831,6 +843,9 @@ func (r *room) join(code string) error {
 	owner := &member{p: p, name: h.Name, rating: h.Rating}
 	all := make(chan msg, 64)
 	go pump(r.ctx, owner, all)
+	if r.mode == "team" {
+		return r.joinTeam(p, h.Name, all)
+	}
 	var t *tunnel
 	defer func() {
 		if t != nil {

@@ -247,6 +247,7 @@ function online.pickScreen(s)
 			local bots = online.coop(s)
 			say(bots and '+' or 'VS', 640, 270, 2.2, 0)
 			if bots then say((s.kind or ''):match('^boss') and 'against a random boss' or 'against two bots', 640, 300, 0.75, 0, 170, 170, 200)
+			elseif s.kind == 'team' then say('2V2', 640, 300, 0.9, 0, 255, 215, 120)
 			elseif s.need == '2' and not picked then say(first and 'Pick your second fighter' or 'Pick your first fighter', 640, 300, 0.75, 0, 255, 215, 120) end
 			if s.me == '1' then
 				say('STAGE', 640, 330, 0.8, 0, 170, 170, 200)
@@ -358,6 +359,25 @@ hook.add('loop', 'names', function()
 		local px, side = i == 1 and x or 1280 - x, i == 1 and 1 or -1
 		say(online.names[i], px + 2, y + 2, 0.85, side, 0, 0, 0, 2)
 		say(online.names[i], px, y, 0.85, side, c[1], c[2], c[3], 2)
+	end
+end)
+
+-- 2v2 for up to four people: everybody's name over their fighter.
+hook.add('loop', 'teamnames', function()
+	if not online.team or roundState() < 2 or roundState() > 3 then return end
+	local W = gameWidth() / gameHeight() > 1.5 and 1280 or 960
+	for n = 1, 4 do
+		if player(n) and life() > 0 then
+			local k = 3 * cameraZoom()
+			local tall = math.max(const('size.height'), -const('size.head.pos.y')) * 320 / localCoordX()
+			local x = math.max((1280 - W) / 2 + 60, math.min((1280 + W) / 2 - 60, (1280 - W) / 2 + screenPosX() * k))
+			local y = math.max(150, (screenPosY() - tall * 1.15) * k - 8) - (n > 2 and 22 or 0)
+			local me, c = n == online.team.seat, n % 2 == 1 and {255, 175, 95} or {120, 200, 255}
+			local name = me and 'YOU' or online.team.names[n] or ''
+			if map('_team_gone') > 0 then name = name .. ' (BOT)' end
+			say(name, x + 2, y + 2, me and 1 or 0.8, 0, 0, 0, 0, 2)
+			say(name, x, y, me and 1 or 0.8, 0, me and 255 or c[1], me and 235 or c[2], me and 90 or c[3], 2)
+		end
 	end
 end)
 
